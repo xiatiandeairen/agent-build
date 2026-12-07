@@ -60,6 +60,16 @@ pub fn slot_paths(cache_dir: &Path, name: &str) -> SlotPaths {
     }
 }
 
+impl SlotPaths {
+    /// Where the products' run paths into the slot point instead (D10): a symbolic link to
+    /// `worktree`'s output products, named by a hash of the worktree's path so every run of that
+    /// worktree uses the same one. `out/<8 hex>` is shorter than `DerivedData/Build/Products`, so
+    /// the new path always fits in the load command the old one used.
+    pub fn out_link(&self, worktree: &str) -> PathBuf {
+        self.root.join("out").join(format!("{:08x}", (fnv1a(worktree.as_bytes()) >> 32) as u32))
+    }
+}
+
 /// `path` as Xcode prints it. macOS links `/var`, `/tmp` and `/etc` to `/private/...`, and Xcode
 /// prints such paths without `/private`; the slot is spelled that way from the start, so the
 /// build runs there and its output is rewritten from there with a single spelling.
@@ -88,6 +98,18 @@ mod tests {
         assert_eq!(local, slot_name(None, "/Users/me/code/My App/.git"));
         assert_ne!(local, slot_name(None, "/Users/me/other/My App/.git"));
         assert!(slot_name(Some("https://host/x/"), "/g").starts_with("x-"));
+    }
+
+    // A29.1
+    #[test]
+    fn the_out_link_is_per_worktree_stable_and_shorter_than_the_products_path() {
+        let s = slot_paths(Path::new("/Users/me/.cache/agent-build"), "m-1a2b3c4d");
+        let a = s.out_link("/w/app-fix");
+        assert_eq!(a, s.out_link("/w/app-fix"));
+        assert_ne!(a, s.out_link("/w/app-feature"));
+        assert!(a.starts_with(s.root.join("out")));
+        let products = s.derived_data.join("Build").join("Products");
+        assert!(a.as_os_str().len() < products.as_os_str().len(), "{} vs {}", a.display(), products.display());
     }
 
     // A5.2

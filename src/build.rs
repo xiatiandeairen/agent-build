@@ -214,7 +214,8 @@ fn publish_products(ctx: &Context, inv: &args::Invocation) -> Option<String> {
     if !inv.builds || inv.action == Action::Archive {
         return None;
     }
-    match deliver::publish(&ctx.paths.derived_data.join("Build").join("Products"), &ctx.output) {
+    let link = ctx.paths.out_link(&ctx.worktree.to_string_lossy());
+    match deliver::publish(&ctx.paths.derived_data.join("Build").join("Products"), &link, &ctx.output) {
         Ok(true) => Some(text(&ctx.output.products)),
         Ok(false) => None,
         Err(e) => {
