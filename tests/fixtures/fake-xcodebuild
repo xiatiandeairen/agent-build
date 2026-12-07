@@ -20,6 +20,19 @@ if [ -n "$FAKE_PRODUCT" ]; then # build a product holding this text, as Xcode wo
   prev=""; for a in "$@"; do [ "$prev" = "-derivedDataPath" ] && dd="$a"; prev="$a"; done
   mkdir -p "$dd/Build/Products/Debug/App.app" && echo "$FAKE_PRODUCT" > "$dd/Build/Products/Debug/App.app/App"
 fi
+if [ -n "$FAKE_DYLIB" ]; then # an app that loads a dynamic package saying this text, through SwiftPM's run path into DerivedData
+  prev=""; for a in "$@"; do [ "$prev" = "-derivedDataPath" ] && dd="$a"; prev="$a"; done
+  p="$dd/Build/Products/Debug"; mkdir -p "$p/PackageFrameworks" "$p/App.app"
+  if [ "$FAKE_DYLIB" = "-" ]; then # the package is static: PackageFrameworks stays empty
+    lib=""; main='int main(void) { puts("static"); }'
+  else
+    lib="$p/PackageFrameworks/Core.framework/Core"; mkdir -p "$(dirname "$lib")"
+    main='const char *core(void); int main(void) { puts(core()); }'
+    echo "const char *core(void) { return \"$FAKE_DYLIB\"; }" | clang -dynamiclib -install_name @rpath/Core.framework/Core -o "$lib" -x c - || exit 1
+  fi
+  printf '#include <stdio.h>\n%s\n' "$main" | clang $lib -rpath @executable_path/Frameworks -rpath "$p/PackageFrameworks" -o "$p/App.app/App" -x c - || exit 1
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>App</string><key>CFBundleIdentifier</key><string>dev.agentbuild.fake</string></dict></plist>\n' > "$p/App.app/Info.plist"
+fi
 [ -n "$FAKE_SLEEP" ] && sleep "$FAKE_SLEEP"
 [ -n "$FAKE_DONE" ] && touch "$FAKE_DONE"
 exit "${FAKE_EXIT:-0}"

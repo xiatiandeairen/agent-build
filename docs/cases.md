@@ -37,6 +37,7 @@
 | A26 | build 后 output 的 `target/` 里只有 `debug/libsample_ffi.a` 和 `debug/sample-tool`；之后 `check`、`test` 不动它；编译失败 → 没有 `target/`，也不输出 `products=` | 拷了 GB 级中间产物；把旧产物当成这次的 | 集成 | 已实现 |
 | A27 | 同一仓库：假 xcodebuild 编译进行中时 `agb cargo build` → 输出在等它、它结束后才编；两者都成功，output 里 `Products/` 和 `target/` 并存 | 两个工具同时写一个槽，或互相删掉对方的产物 | 集成 | 已实现 |
 | A28 | rust-sdk 实测：两个 worktree 日常编译、A→B→A、一个 worktree 改代码后另一个切回、出包脚本那条 4 目标平台的 cargo build 改走 agb；记录耗时；切回后的 `libcore_ffi.a` 与冷编逐字节一致。2026-11-21 实测（44b1806，全新槽，load average 约 18）：dev 冷编 29.1 秒；不改再编 0.7 秒；同提交的另一个 worktree 0.7 秒、`rebuilt=0`；换到 Cargo.lock 不同的旧提交 B 20.2 秒、重编 17 个；切回 A 6.7 秒、重编 13 个，哈希与冷编相同；A2 加一个导出函数后编 3.5 秒、重编 1 个、产物里有该符号，A 再编 3.2 秒、哈希与冷编相同且没有该符号；出包 4 个目标平台冷编 218.7 秒，同提交另一个 worktree 1.1 秒、`rebuilt=0`、4 个 `.a` 哈希都相同（这组用 44b1806，当时 agb 还设 `KACHE_DISABLED=1`，之后按 R3 去掉）。同时编译（d29093e，热槽）：A 与 A2、A2 改代码与 A、A/A2/B 三个、A 出包与 A2 日常编译四组同时发起，持槽区间互不重叠，后到的输出在等谁，各自产物哈希正确（A2 的改动只出现在 A2 的产物里）；B 用过槽后 A 出包重编 52 个单元（13 个工作区包 × 4 个目标平台，122.7 秒），是槽内容来回切换的代价。未做：出包脚本其余步骤（UniFFI 生成、strip、xcframework）改读 `output/target/`，属接入方 | 样例工程证明不了真实项目上的收益和正确性 | 实测 | 已实现 |
+| A29 | 依赖动态 SwiftPM 包的 iOS App：worktree A 编完，worktree B（包里返回不同的值）编进同一个槽，再把 A 的 output 里的 `.app` 装到模拟器启动 → 加载的是 A 的动态库；再用 `agb xcodebuild test-without-building` 跑 A 的依赖该包的测试 → 测的是 A 的动态库。2026-12-07 原型工程实测：装包时 A、B 各打印自己的版本，rpath 指向 `<槽>/out/<哈希>`；槽里是 B 的库时，A 的测试通过（只认 A 的版本），改动前的 agb 也通过，因为 `.xctestrun` 的 `DYLD_FRAMEWORK_PATH` 先于 rpath 指向 output；改写后的 `.xctest` 签名校验通过 | 装到模拟器的包按 rpath 加载槽里别的 worktree 刚编的库（D10） | 实测 | 已实现 |
 | A10 | 价值验证：在公开 app 上按下方"价值验证"表跑 V1–V7（同机、交替跑基准和 agb、各 3 次取中位数、开跑前负载低于 CPU 核数），每项达到它的通过线；切回已编过的提交时产物可复现部分与冷编逐字节一致 | 速度声明没有基准、判不了对错；单次测量在负载噪声下不可比 | 实测 | 待实现 |
 
 ## 内层细节
@@ -76,6 +77,10 @@
 | A26.1 | 产物只取本项目包的 bin、staticlib、cdylib、dylib 的最终文件，不取 `.rlib`、`deps/`、构建脚本、测试框架、依赖 | 拷进中间产物或依赖 | 单元 | 已实现 |
 | A9.1 | 依赖检查：Cargo.toml 里只有 workspace 内部 crate，core 没有任何依赖；加第三方依赖或让 core 依赖 sys 时失败 | 有人加了第三方依赖，或 core 开始做 IO | 集成 | 已实现 |
 | A9.2 | 用例表核对：已实现的单元/集成用例必须有标了编号的测试，代码里的编号都在表里，tests/ 里的测试都有标注；任一不满足时失败 | 用例表和测试脱节 | 集成 | 已实现 |
+| A29.1 | Mach-O 头部：thin 64 位、fat（含 fat64）里每个切片的 `LC_RPATH` 都取出；不是 Mach-O、头部截断、加载命令越界时不报错、按"没有 rpath"处理；以槽产物目录开头（整段路径匹配，`Products2` 不算）的 rpath 换成软链前缀，其余不动；软链名同一 worktree 不变、不同 worktree 不同，且一定比槽产物前缀短 | 漏掉某个切片或包，越界读崩溃，误改不相干的 rpath，新路径更长导致放不下 | 单元 | 已实现 |
+| A29.2 | 假 xcodebuild 编出一个动态库和一个 rpath 指向槽、加载它的可执行文件：worktree A 编完、B 用不同内容编进同一个槽后，运行 A 的 output 里的可执行文件 → 打印 A 的内容；rpath 指向 `<槽>/out/<哈希>`，软链指向 A 的 `output/Products`，签名校验通过，槽里的原件没变 | 产物运行时加载槽里别的 worktree 的库；改坏签名；改到槽里的原件 | 集成 | 已实现 |
+| A29.3 | rpath 指向槽但被指向的目录为空，或根本没有指向槽的 rpath → output 里的文件与槽里逐字节相同，不建软链，输出与现在相同 | 不触发的项目（matrx-ios 现状）被改动、变慢或多出输出 | 集成 | 已实现 |
+| A29.4 | 软链位置被一个普通文件占着 → 输出 `agb: cannot copy the products` 并带原因，没有 `products=` 行，output 里没有残留的 `.staging` | 改写失败却交出一半改过的产物 | 集成 | 已实现 |
 
 ## 价值验证
 

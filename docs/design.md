@@ -100,6 +100,7 @@ G8 代码质量是贯穿的约束，不参与排序。
 | D7 | 技术选型 | Rust，照搬 agent-quay 的工程骨架（core / sys / 二进制三层、clippy deny、just check），零第三方依赖 | 以后扩到 Rust 和 Linux CI；复用你现有的骨架 |
 | D8 | 配置 | 全局只有 `cache_limit` 一项（XDG、YAML 平铺键值），不理解项目 | G7；配置不理解项目概念 |
 | D9 | 被 git 忽略的编译输入（P8） | 项目在提交进仓库的 `.agents/build/config.yaml` 里声明，同步时与被跟踪的文件同样对待；没声明的在编译失败时点名 | 槽的正确性是"在槽里编和在 worktree 里编结果一样"，被忽略的输入是唯一的缺口；只有项目知道哪些被忽略的文件是输入，所以由项目声明（同 Docker 构建上下文、Bazel 声明输入）。比过：全复制被忽略文件（会带进 DerivedData、`node_modules`，又慢又编出过时结果）、在槽里跑生成脚本（D4，越界） |
+| D10 | 产物里指向槽的 rpath | 发布产物时，把 output 副本里指向 `<槽>/DerivedData/Build/Products` 的 rpath 改成指向槽里的短软链 `<槽>/out/<worktree 哈希>`，软链指向这个 worktree 的 `output/Products`，再 ad-hoc 重签名；只在被指向的目录里真有东西时才改（S7） | SwiftPM 给依赖动态包的 target 在 Debug 下加一条写死槽路径的 rpath（`$(BUILT_PRODUCTS_DIR)/PackageFrameworks`），排在 `@executable_path/Frameworks` 前面；不改的话，装到模拟器上的包会加载槽里别的 worktree 刚编的动态库，D3 的承诺不成立（实测：A 的包打印了 B 的版本）。test-without-building 不受影响：Xcode 写进 `.xctestrun` 的 `DYLD_FRAMEWORK_PATH` 含 `__TESTROOT__/<配置>/PackageFrameworks`，dyld 先查它再查 rpath（实测：槽里是 B 的库时，A 的测试仍加载 A 的）。比过：改成 `@loader_path` 相对路径（`simctl install` 只拷 `.app`，旁边的 `PackageFrameworks` 不在，实测加载失败）、直接写 worktree 的绝对路径（头部余量放不下：matrx-ios 主程序只剩 32 字节，实测）、链接时加 `-headerpad_max_install_names`（全部重新链接、改项目设置）、软链放缓存根目录（要另做回收；放槽里随槽删） |
 
 ## 对外接口
 
@@ -160,6 +161,7 @@ $XDG_CACHE_HOME/agent-build/               全部可删，删了只会变慢
         ├── lock                           flock 锁文件：agent-build 持有，并交给 xcodebuild 继承；最后一个持有进程退出时由内核释放
         ├── owner                          最近的持有者（pid、worktree），等待者据此输出在等谁；每次加锁时覆盖
         ├── ignored_inputs                 上次同步的被忽略路径列表，用来删掉不再声明的路径
+        ├── out/<worktree 路径哈希前 8 位>    软链，指向那个 worktree 的 output/Products；产物里指向槽的 rpath 改指这里（D10、S7）；worktree 删掉后悬空，无害，随槽删
         ├── source/                        git 克隆：槽里的代码；建到一半中断的，下次运行开头删掉重建
         ├── DerivedData/                   xcodebuild 靠它增量编译，含 SourcePackages；由 Xcode 自己管理；用 xcodebuild 编过才有
         ├── CompilationCache/              这个项目的编译缓存；编完超过 cache_limit 就整个删掉；用 xcodebuild 编过才有
@@ -268,6 +270,20 @@ agb: failed slot=my-app-1a2b3c4d sync=1.1s build=35.9s cache hit=46 miss=23 erro
 - 20G 的来源：Swiftfin 冷编一次缓存约 3.1G（实测），20G 约能装下 6 个分支的编译结果；是假设，按价值验证和实际使用的数据再调。
 - 全局配置不按项目区分；项目只能在自己仓库的 `.agents/build/config.yaml` 里声明被忽略的编译输入（D9），编译前需要准备的东西仍归工程自己（D4）。
 
+### S7 产物与槽解耦（D3、D10）
+
+- **问题**：产物克隆到 output 后，里面仍可能有写死槽路径的地方。逐个查过 matrx-ios 的产物（2026-12-07）：Mach-O 里只有 `LC_RPATH` 一种（主程序、extension、xctest 共 28 个），没有用绝对路径直接加载槽里的库，`.bundle` 没有指向槽的回退路径。调试信息和 `#filePath` 字符串也指向槽，但不影响运行时加载哪份代码（见 N15）。
+- **受影响的场景**：把 output 里的 `.app` 装到模拟器（或直接运行可执行文件），dyld 只按 rpath 找。test-without-building 本来就不受影响，见 D10。
+- **选择**：在 `publish` 里、rename 到 `Products/` 之前、仍持有槽锁时，处理 staging：
+  1. 扫描 staging 里的 Mach-O（thin 和 fat），只读头部，找出以 `<槽>/DerivedData/Build/Products` 开头的 `LC_RPATH`。
+  2. 只保留被指向的目录在 staging 里存在且非空的（D2：matrx-ios 全静态链接，`PackageFrameworks` 为空，什么都不改）。没有就到此为止，产物和现在逐字节相同、输出不变。
+  3. 建立或校正软链 `<槽>/out/<哈希>` → `<worktree>/.agents/build/output/Products`。哈希同槽名的算法，同一个 worktree 每次一样，已装的包下次编译后仍有效。
+  4. 逐个文件 `install_name_tool -rpath 旧 新`，再 `codesign --force --sign - --preserve-metadata=entitlements,identifier,flags`；然后从深到浅重签包含它的 `.app`、`.appex`、`.xctest`、`.framework`，因为外层包的签名记录了里面文件的哈希。只处理 ad-hoc 签名的文件（模拟器 Debug 包），其余不动。
+- **为什么一定放得下**：Mach-O 头部在链接时定长，`install_name_tool` 只能用加载命令后面的空隙。新前缀是 `<槽>/out/<8 位>`，旧前缀是 `<槽>/DerivedData/Build/Products`，同一个槽根，新的总是更短，不需要空隙。
+- **出错**：任何一步失败都作为复制产物失败处理：丢掉 staging，输出 `agb: cannot copy the products …: <原因>`，不给 `products=`。来源只有环境故障（磁盘满、权限、软链位置被普通文件占着）。
+- **代价**：被改写的文件不再和槽共享 APFS 克隆，每次触发时多占这些文件的大小（matrx-ios 若改成动态链接，上限约 1.1G）；每个被改写的文件多起两次进程。
+- **不处理**：真机和 Release（非 ad-hoc 签名，不在本期）；cargo 产物（静态库和可执行文件，不经 rpath 加载槽里的东西）。
+
 ## Cargo（agb cargo）
 
 和 xcodebuild 用同一套机制：同一个槽、同步、槽锁、`.agents/build/config.yaml`、worktree 的 output、输出路径改写。只说不同的地方。
@@ -329,6 +345,7 @@ agent-build 只负责两件事：把 worktree 原样同步进固定路径的槽�
 | N12 | 调用方 | 编完后过一阵才去拿产物，期间同一个 worktree 又跑了一次 agb | 拿到的是这个 worktree 新一次的产物 | 产物在 worktree 的 output 里，别的 worktree 的编译碰不到；输出说明它被这个 worktree 下次编译替换，要保留就复制 |
 | N13 | 调用方 | 传了输出位置参数并期望生效 | 参数被丢掉 | 提示已丢掉，并给出实际位置 |
 | N14 | 工程 | worktree 里有未跟踪的嵌套仓库（例如切到旧提交后残留的子模块目录） | 槽里没有它 | 按 git 的规则视为另一个仓库，不同步 |
+| N15 | 工程 | 测试运行时按 `#filePath`、`__FILE__` 去读源码目录 | 读到的是槽里的源码：经 agb 运行（含 test-without-building）时槽刚同步成调用方的 worktree 且全程持锁，内容正确；绕开 agb 直接跑 output 里的产物时，读到的是最后一次同步进槽的代码 | 不改写这些字符串；这是编译时写死路径的固有语义（真机、换机器同样读不到），要按源码读就经 agb 运行 |
 
 ## 横切项
 
@@ -346,7 +363,7 @@ agent-build 只负责两件事：把 worktree 原样同步进固定路径的槽�
 
 ## 任务
 
-**进度**：T1–T6 已完成；T7 未做，等 my-app 满足 P8。
+**进度**：T1–T6 已完成；T7 未做，等 my-app 满足 P8；T8 进行中。
 
 在 `~/Workspace/self/agent-build` 用 Rust 重写，工程骨架照搬 agent-quay。每项都以"列出的验收用例通过 + `just check` 全绿"算过。
 
@@ -367,6 +384,7 @@ T1 工程骨架 ──┬── T2 core 判断逻辑 ──┐
 | T5 | 编排与输出 | 把 6 步流程串起来；退出码；等锁提示；汇总、阶段耗时、P4/P5、未命中最多的 target；产物、.xcresult、.xcarchive 路径 | U1、U4、U6、U7、U10–U13、U15、U16、U18、U30–U32、U36、U40、U41、U45、U50–U53、U57–U60、U67 的集成部分 | T4 |
 | T6 | 文档 | `README.md` / `README.zh-CN.md`：用法、前提 P1–P8、什么时候不成立、P6 自查方法（只删宏插件再编，看命中率是否下降）、产物路径有效期；`docs/design.md` 替换为本方案 | 文档里的每条行为都能对上一条验收用例；不再出现已删掉的设计 | T5 |
 | T7 | 实测 | 在 my-app 上跑 U13、U15、U16、U41、U65，记录耗时和命中数 | 结果记录在案；U15 的逐字节对比通过 | T5；my-app 先满足 P8（它的 rust-core 产物现在靠编译前脚本生成，属于接入方的事，不在本方案内） |
+| T8 | 产物与槽解耦（S7） | core 解析 Mach-O 头部里的 rpath（thin、fat）；sys 在 publish 里建软链、改写 rpath、重签名；不触发时零改动 | A29、A29.1–A29.3 | T5 |
 
 **不在本方案内的后续**：CI 如何安装 agent-build、runner 配置；接入方工程满足 P4、P5、P8；清理旧版留下的缓存目录。
 

@@ -6,6 +6,7 @@ pub mod cargo;
 pub mod cargo_out;
 pub mod config;
 pub mod json;
+pub mod macho;
 pub mod output;
 pub mod project;
 pub mod report;
