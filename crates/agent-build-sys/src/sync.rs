@@ -1,6 +1,13 @@
-//! Make the slot hold exactly what the worktree holds: same commit, same uncommitted changes,
-//! same submodule state. Only files whose content (or type, or executable bit) differs are written,
-//! so Xcode's incremental build sees untouched files as untouched.
+//! Make the slot hold the same files as the worktree: same commit, same uncommitted changes, and
+//! each initialised submodule at the same commit with the same changes. Only files whose content
+//! (or type, or executable bit) differs are written, so Xcode's incremental build sees untouched
+//! files as untouched.
+//!
+//! What is mirrored is the files, not git's own state around them: the slot and its submodules
+//! sit on a detached HEAD whatever branch the worktree is on, and a submodule pointer that is
+//! staged but not committed is not staged in the slot (the submodule's files are still at the
+//! commit the worktree has checked out). A build script that reads the branch or the index sees
+//! the slot's state, not the worktree's (precondition P5).
 use crate::git;
 use std::collections::HashSet;
 use std::fs;
