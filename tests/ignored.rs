@@ -73,8 +73,8 @@ fn ignored_inputs_are_named_when_missing_and_mirrored_once_declared() -> TestRes
     assert_eq!(tree(&slot.join("gen")), tree(&a.join("gen")));
     assert_eq!(mtimes(&slot, &["gen/tool", "App/Gen.generated"]), before, "unchanged ignored files were rewritten");
 
-    // Unchanged files are skipped by size and modification time without reading them, so a change of
-    // the same size, a file the build rewrote in the slot, and a new executable bit must still arrive.
+    // Compared by content: a change of the same size, a file the build rewrote in the slot, and a
+    // new executable bit all arrive.
     let header = slot.join("gen/lib/core.h");
     write(&a.join("gen/lib/core.h"), "int core(own);\n");
     assert_eq!(w.build(&a, &[]).code(), 0);
@@ -101,6 +101,65 @@ fn ignored_inputs_are_named_when_missing_and_mirrored_once_declared() -> TestRes
     assert_eq!(r.code(), 64, "{}", r.all());
     assert!(r.stderr().contains(".agents/agent-build/config.yaml: line 2:"), "{}", r.all());
     assert!(!count.exists(), "xcodebuild ran with a bad project file");
+    Ok(())
+}
+
+/// Sets `path`'s modification time to `secs` after the epoch.
+fn set_mtime(path: &std::path::Path, secs: u64) {
+    let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    fs::File::options().write(true).open(path).expect("open").set_modified(t).expect("set mtime");
+}
+
+// A11.4
+#[test]
+fn declared_inputs_follow_each_worktree_whatever_their_size_and_modification_time() -> TestResult {
+    let w = World::new("ignored-worktrees");
+    let a = repo(&w.path("app"));
+    write(&a.join(".gitignore"), "gen/\n");
+    commit_all(&a, "ignore gen");
+    let b = w.path("b");
+    git(&a, &["worktree", "add", "-q", "--detach", &b.to_string_lossy()]);
+    let (in_a, in_b) = (a.join("gen/core.h"), b.join("gen/core.h"));
+    for wt in [&a, &b] {
+        write(&wt.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - gen\n");
+    }
+
+    // Same size and modification time in both worktrees, different content: b gets its own.
+    write(&in_a, "int a(void);\n");
+    write(&in_b, "int b(void);\n");
+    set_mtime(&in_a, 1_700_000_000);
+    set_mtime(&in_b, 1_700_000_000);
+    assert_eq!(w.build(&a, &[]).code(), 0);
+    let in_slot = w.slot_src().join("gen/core.h");
+    assert_eq!(w.build(&b, &[]).code(), 0);
+    assert_eq!(fs::read_to_string(&in_slot)?, "int b(void);\n", "b built with a's input");
+
+    // b's file is older than a's last build: the slot copy still gets a time after that build, so
+    // a tool that rebuilds what is newer than its last build sees the change.
+    assert_eq!(w.build(&a, &[]).code(), 0);
+    write(&in_b, "int b(int, int);\n");
+    set_mtime(&in_b, 1_600_000_000);
+    let synced_after = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
+    assert_eq!(w.build(&b, &[]).code(), 0);
+    assert_eq!(fs::read_to_string(&in_slot)?, "int b(int, int);\n");
+    assert!(fs::metadata(&in_slot)?.modified()? >= synced_after, "the slot copy went back in time");
+
+    // Same content, different modification times: switching does not rewrite or retime the copy.
+    write(&in_a, "int same(void);\n");
+    write(&in_b, "int same(void);\n");
+    set_mtime(&in_a, 1_700_000_000);
+    set_mtime(&in_b, 1_700_000_100);
+    assert_eq!(w.build(&a, &[]).code(), 0);
+    let before = mtimes(&w.slot_src(), &["gen/core.h"]);
+    assert_eq!(w.build(&b, &[]).code(), 0);
+    assert_eq!(w.build(&a, &[]).code(), 0);
+    assert_eq!(mtimes(&w.slot_src(), &["gen/core.h"]), before, "an unchanged input was rewritten on a switch");
+
+    // The same worktree again, a change of the same size with its modification time put back.
+    write(&in_a, "int diff(void);\n");
+    set_mtime(&in_a, 1_700_000_000);
+    assert_eq!(w.build(&a, &[]).code(), 0);
+    assert_eq!(fs::read_to_string(&in_slot)?, "int diff(void);\n", "a change hidden by its old time was skipped");
     Ok(())
 }
 
