@@ -1,7 +1,7 @@
 # agent-build 方案（iOS/macOS 与 Rust 极速编译）
 
 
-**状态：** 已实现（Rust，本仓库）。验收用例与每条的状态见 [cases.md](cases.md)；除 A10（my-app 实测，等接入方在 `.agents/agent-build/config.yaml` 里声明 rust-core 产物）和 A28（rust-sdk 实测）外全部通过。cargo 的部分见 [Cargo（agb cargo）](#cargoagb-cargo)。
+**状态：** 已实现（Rust，本仓库）。验收用例与每条的状态只在 [cases.md](cases.md) 维护。cargo 的部分见 [Cargo（agb cargo）](#cargoagb-cargo)。
 
 **一句话方案：** 每个项目在本机有一个固定路径的构建槽（git 克隆 + 常驻 DerivedData），agent 从任何 worktree 编译时，agent-build 把代码同步进这个槽再调用 xcodebuild；路径固定让 Xcode 的增量编译跨 worktree 继续有效，每个槽带一份自己的编译缓存，来回切换分支时编过的部分直接命中。
 
@@ -194,7 +194,7 @@ $XDG_CACHE_HOME/agent-build/               全部可删，删了只会变慢
 
 build 和 test 走同一条流程，共 6 步；每步对应下面一个机制。
 
-1. **解析参数**：参数全部交给 xcodebuild，只丢掉`输出位置参数（-derivedDataPath、-archivePath、-resultBundlePath）`。读 `config.yaml`，没有就用默认值（S6）。
+1. **解析参数**：参数全部交给 xcodebuild，只丢掉输出位置参数（见[命令](#命令)）。读 `config.yaml`，没有就用默认值（S6）。
 2. **定位**：worktree 根目录、当前提交、未提交改动列表、仓库标识。
 3. **认领槽**（S1）：用本项目的槽（没有就创建）并加锁；槽正被占用就等它释放，并输出在等哪个 worktree 的编译。
 4. **同步**（S2）：把槽里的代码变成和 worktree 一样，只重写内容不同的文件。失败退出码 125。
@@ -338,7 +338,7 @@ agb: failed slot=my-app-1a2b3c4d sync=1.1s build=35.9s cache hit=46 miss=23 erro
 
 ## 什么时候不成立
 
-agent-build 只负责两件事：把 worktree 原样同步进固定路径的槽，并替 xcodebuild 打开编译缓存。其余都由别人负责，所以"不成立"只可能来自下面五类。只有第 1 类是我们的 bug，其余我们只保证不掩盖。
+agent-build 自己负责三件事：把 worktree 原样同步进固定路径的槽，替 xcodebuild 打开编译缓存，把这次的结果（产物、错误、日志）交回调用方的 worktree。其余都由别人负责，下表按归属列出。归 agent-build 的是我们的 bug，其余我们只保证不掩盖。
 
 | # | 归谁 | 条件 | 表现 | agent-build 做什么 |
 | --- | --- | --- | --- | --- |
@@ -371,33 +371,6 @@ agent-build 只负责两件事：把 worktree 原样同步进固定路径的槽�
 ## 验收用例
 
 用例和每条的状态维护在 [cases.md](cases.md)：外层验收 A1–A10，内层细节 A1.1 等。`just check` 核对用例表与测试一致，`just smoke` 用真 xcodebuild 跑 A1。
-
-## 任务
-
-**进度**：T1–T6 已完成；T7 未做，等 my-app 满足 P8；T8 进行中。
-
-在 `~/Workspace/self/agent-build` 用 Rust 重写，工程骨架照搬 agent-quay。每项都以"列出的验收用例通过 + `just check` 全绿"算过。
-
-```
-T1 工程骨架 ──┬── T2 core 判断逻辑 ──┐
-               └── T3 样例工程与夹具 ─┤
-                                     ├── T4 sys 外部操作 ── T5 编排与输出 ── T6 文档
-                                     │
-                          T7 实测（在 T5 之后，且接入方工程满足 P8）
-```
-
-| # | 任务 | 内容 | 做到什么算过 | 依赖 |
-| --- | --- | --- | --- | --- |
-| T1 | 工程骨架 | Cargo workspace：`agent-build-core`（纯逻辑）/ `agent-build-sys`（外部操作）/ 二进制；clippy 禁止 unwrap/expect/panic 和超长函数；`just check`（格式、clippy、测试、单文件 ≤ 400 行、无第三方依赖、用例表核对）；`docs/cases.md`。移除旧 Swift 实现前先列清单给用户确认 | U80、U81、U82 在空实现上跑通 | — |
-| T2 | core 判断逻辑 | 参数解析（第一个词、输出位置参数、`-exportArchive`）、配置解析（YAML 子集）、槽目录命名、未提交改动解析、失效锁判断、日志解析（命中数、按 target 汇总、P4 警告、阶段切分）、路径改写、缓存提示过滤、汇总行格式、注入的编译设置清单 | U2、U3、U5、U8、U19、U35、U43、U44、U54、U55、U56；U4、U40、U50、U60 的单元部分 | T1 |
-| T3 | 样例工程与夹具 | 一个小的 Xcode 工程：两个 Swift 模块、一个被引用的 ObjC 公开头、一个关掉 explicit modules 的 target、一个改写被跟踪文件的脚本阶段、一个子模块；构造临时 git 仓库和各种改动状态的测试工具 | 样例工程用裸 xcodebuild 能从干净检出编过；夹具能构造 U14 列的全部状态 | T1 |
-| T4 | sys 外部操作 | git（本地克隆、fetch、强制切换、清理、status）、按内容比较复制未提交改动、子模块镜像、槽锁（flock，交给 xcodebuild 继承）、运行 xcodebuild 并流式输出、信号转发、XDG 路径、日志轮转 | U14、U17、U20、U21、U22、U23、U33、U34、U66 | T2、T3 |
-| T5 | 编排与输出 | 把 6 步流程串起来；退出码；等锁提示；汇总、阶段耗时、P4/P5、未命中最多的 target；产物、.xcresult、.xcarchive 路径 | U1、U4、U6、U7、U10–U13、U15、U16、U18、U30–U32、U36、U40、U41、U45、U50–U53、U57–U60、U67 的集成部分 | T4 |
-| T6 | 文档 | `README.md` / `README.zh-CN.md`：用法、前提 P1–P8、什么时候不成立、P6 自查方法（只删宏插件再编，看命中率是否下降）、产物路径有效期；`docs/design.md` 替换为本方案 | 文档里的每条行为都能对上一条验收用例；不再出现已删掉的设计 | T5 |
-| T7 | 实测 | 在 my-app 上跑 U13、U15、U16、U41、U65，记录耗时和命中数 | 结果记录在案；U15 的逐字节对比通过 | T5；my-app 先满足 P8（它的 rust-core 产物现在靠编译前脚本生成，属于接入方的事，不在本方案内） |
-| T8 | 产物与槽解耦（S7） | core 解析 Mach-O 头部里的 rpath（thin、fat）；sys 在 publish 里建软链、改写 rpath、重签名；不触发时零改动 | A29、A29.1–A29.3 | T5 |
-
-**不在本方案内的后续**：CI 如何安装 agent-build、runner 配置；接入方工程满足 P4、P5、P8；清理旧版留下的缓存目录。
 
 ## 相对旧原型的删减
 

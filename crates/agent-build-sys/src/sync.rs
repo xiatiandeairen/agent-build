@@ -7,7 +7,7 @@
 //! sit on a detached HEAD whatever branch the worktree is on, and a submodule pointer that is
 //! staged but not committed is not staged in the slot (the submodule's files are still at the
 //! commit the worktree has checked out). A build script that reads the branch or the index sees
-//! the slot's state, not the worktree's (precondition P5).
+//! the slot's state, not the worktree's.
 use crate::git;
 use agent_build_core::switch::{self, Fate};
 use std::collections::HashSet;
