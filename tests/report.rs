@@ -40,8 +40,8 @@ fn a_failed_build_shows_its_errors_from_the_result_bundle_and_not_the_raw_output
         lines[1],
         format!("{}/App/App.swift:14:31: error: Cannot convert return expression of type 'String' to return type 'Int'", a.display())
     );
-    assert_eq!(kinds(&r), ["building", "phases", "top", "precondition", "results", "failed"], "{err}");
-    assert!(err.contains("P5 not met") && err.contains("App/B.swift"), "{err}");
+    assert_eq!(kinds(&r), ["building", "phases", "top", "rewritten", "results", "failed"], "{err}");
+    assert!(err.contains("agb: rewritten by the build: App/B.swift — "), "{err}");
     assert!(err.contains("errors=1 warnings=1"), "{err}");
     assert!(!r.all().contains("BUILD FAILED"), "raw xcodebuild output reached the terminal: {}", r.all());
     let log = fs::read_to_string(err.lines().last().and_then(|l| l.split("log=").nth(1)).expect("log path"))?;
@@ -49,7 +49,7 @@ fn a_failed_build_shows_its_errors_from_the_result_bundle_and_not_the_raw_output
 
     // The next sync puts the file the build rewrote back to the worktree's content.
     let again = w.build(&a, &[]);
-    assert!(!again.stderr().contains("P5 not met"), "{}", again.all());
+    assert!(!again.stderr().contains("rewritten by the build"), "{}", again.all());
     assert_eq!(
         fs::read_to_string(w.slot_src().join("App/B.swift"))?,
         fs::read_to_string(a.join("App/B.swift"))?,
@@ -73,7 +73,7 @@ fn a_successful_build_reports_cache_counters_misses_and_phases() {
     );
 
     let p4 = w.build(&a, &[bundle("p4")]);
-    assert!(p4.stderr().contains("agb: precondition P4 not met: App (explicit modules off)"), "{}", p4.all());
+    assert!(p4.stderr().contains("agb: uncached Swift: App (explicit modules off) — set SWIFT_ENABLE_EXPLICIT_MODULES=YES"), "{}", p4.all());
 }
 
 // A7.10

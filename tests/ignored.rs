@@ -7,7 +7,13 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use support::*;
 
-const P8: &str = "agb: precondition P8 not met";
+const P8: &str = "agb: the build needs files that are in the worktree but not in the slot";
+
+/// The paths the message lists to append under `ignored_inputs`.
+fn named(stderr: &str) -> Vec<String> {
+    let Some(at) = stderr.find(P8) else { return Vec::new() };
+    stderr[at..].lines().skip(2).map_while(|l| l.strip_prefix("  - ")).map(str::to_string).collect()
+}
 
 fn tree(dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
     let mut out = Vec::new();
@@ -40,11 +46,8 @@ fn ignored_inputs_are_named_when_missing_and_mirrored_once_declared() -> TestRes
     let fail = |file: &str| [("FAKE_ERROR", file.to_string()), ("FAKE_EXIT", "65".to_string())];
     let r = w.build(&a, &fail("App/Gen.generated"));
     assert_eq!(r.code(), 65, "{}", r.all());
-    assert!(
-        r.stderr().contains(&format!("{P8}: the build needs git-ignored files, which are not in the slot: App/Gen.generated")),
-        "{}",
-        r.all()
-    );
+    assert!(r.stderr().contains(".agents/agent-build/config.yaml and run again:\nignored_inputs:\n"), "{}", r.all());
+    assert_eq!(named(&r.stderr()), ["App/Gen.generated"], "{}", r.all());
     let r = w.build(&a, &fail("App/A.swift"));
     assert!(!r.stderr().contains(P8), "{}", r.all());
 
@@ -98,5 +101,45 @@ fn ignored_inputs_are_named_when_missing_and_mirrored_once_declared() -> TestRes
     assert_eq!(r.code(), 64, "{}", r.all());
     assert!(r.stderr().contains(".agents/agent-build/config.yaml: line 2:"), "{}", r.all());
     assert!(!count.exists(), "xcodebuild ran with a bad project file");
+    Ok(())
+}
+
+// A11.3
+#[test]
+fn missing_inputs_are_named_wherever_they_sit_and_as_they_would_be_declared() -> TestResult {
+    let w = World::new("ignored-where");
+    let sdk = repo(&w.path("sdk"));
+    write(&sdk.join(".gitignore"), "*.xcframework/\n");
+    commit_all(&sdk, "ignore binaries");
+    let a = repo(&w.path("app"));
+    git(&a, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", &sdk.to_string_lossy(), "External/SDK"]);
+    write(&a.join(".gitignore"), "gen/\n");
+    fs::create_dir_all(a.join("App"))?;
+    symlink("../gen/G.swift", a.join("App/G.swift"))?;
+    commit_all(&a, "submodule, ignored gen, a tracked link into it");
+    write(&a.join("External/SDK/Core.xcframework/ios-arm64/Headers/Core.h"), "int core(void);\n");
+    write(&a.join("gen/G.swift"), "enum G {}\n");
+    write(&a.join("Nested/n.swift"), "enum N {}\n");
+    git(&a.join("Nested"), &["init", "-q"]);
+    let fail = |file: &str| [("FAKE_ERROR", file.to_string()), ("FAKE_EXIT", "65".to_string())];
+
+    // In a submodule, deep inside an ignored directory: the whole directory is named, so declaring it brings every file.
+    let r = w.build(&a, &fail("External/SDK/Core.xcframework/ios-arm64/Headers/Core.h"));
+    assert_eq!(named(&r.stderr()), ["External/SDK/Core.xcframework"], "{}", r.all());
+    // Through a tracked symbolic link: the file it points to is named, not the link sync already carries.
+    let r = w.build(&a, &fail("App/G.swift"));
+    assert_eq!(named(&r.stderr()), ["gen"], "{}", r.all());
+    // In a nested repository sync leaves out.
+    let r = w.build(&a, &fail("Nested/n.swift"));
+    assert_eq!(named(&r.stderr()), ["Nested"], "{}", r.all());
+    // Not in the worktree either: nothing a declaration would bring.
+    assert!(!w.build(&a, &fail("gen/Absent.swift")).stderr().contains(P8));
+
+    // Declared as named: the build finds them, and no longer names them.
+    write(&a.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - External/SDK/Core.xcframework\n  - gen\n");
+    let r = w.build(&a, &fail("External/SDK/Core.xcframework/ios-arm64/Headers/Core.h"));
+    assert!(!r.stderr().contains(P8), "{}", r.all());
+    assert!(w.slot_src().join("External/SDK/Core.xcframework/ios-arm64/Headers/Core.h").exists());
+    assert!(w.slot_src().join("App/G.swift").exists(), "the link resolves in the slot");
     Ok(())
 }

@@ -32,8 +32,8 @@
 
 | 情形 | 改法 | 收益与依据 | 代价 |
 | --- | --- | --- | --- |
-| 输出里有 `precondition P4 not met: <target>` | 这些 target 设 `SWIFT_ENABLE_EXPLICIT_MODULES=YES` | 这些 target 的 Swift 编译进入缓存，省在冷编译、换 worktree、切回编过的提交这类真要编译的场景；空编译本来就不编它们，省不到。`P4` 行消失、命中数上升即生效 | 少数旧工程打开后可能编不过，要逐个 target 修 |
-| 输出里有 `precondition P5 not met: <文件>` | 生成器把产物写进构建目录；必须写在仓库里的，只在内容变化时才写 | 每次同步不再改回这些文件，依赖它们的 target 不再被连带重编；`P5` 行消失即生效 | 要改生成脚本 |
+| 输出里有 `uncached Swift: <target>` | 这些 target 设 `SWIFT_ENABLE_EXPLICIT_MODULES=YES` | 这些 target 的 Swift 编译进入缓存，省在冷编译、换 worktree、切回编过的提交这类真要编译的场景；空编译本来就不编它们，省不到。这一行消失、命中数上升即生效 | 少数旧工程打开后可能编不过，要逐个 target 修 |
+| 输出里有 `rewritten by the build: <文件>` | 生成器把产物写进构建目录；必须写在仓库里的，只在内容变化时才写 | 每次同步不再改回这些文件，依赖它们的 target 不再被连带重编；这一行消失即生效 | 要改生成脚本 |
 | 空编译的日志里每次都有 `PhaseScriptExecution` | 给脚本阶段声明输入和输出文件，让 Xcode 能判断跳过 | 参考工程 5 个脚本阶段每次约 5～8 秒 CPU | 输入输出声明不全时，该跑的会漏跑；要逐个核对 |
 | 资源或代码生成器每次都改写生成文件，相应模块每次都重编 | 内容没变就不写文件 | 参考工程一个资源模块每次约 2 秒 | 小 |
 | Debug 模拟器编译每次都 `GenerateDSYMFile` | Debug 配置设 `DEBUG_INFORMATION_FORMAT=dwarf`，Release 保持 `dwarf-with-dsym` | 每次约 4～5 秒；冷编译 CPU 基本不变（1251 秒对 1245 秒），模拟器上 LLDB 调试不受影响 | Debug 产物不再出 dSYM，需要用 dSYM 符号化 Debug 崩溃的流程会受影响 |

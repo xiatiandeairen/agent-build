@@ -81,11 +81,11 @@ fn undeclared_ignored_files_are_cleared_when_another_worktree_builds() -> TestRe
     assert_eq!(after, before, "declared inputs that did not change were removed or rewritten");
     assert_eq!(snapshot(&slot), snapshot(&b));
 
-    // The P8 promise: an ignored file b did not declare is missing in the slot, and named.
+    // An ignored file b did not declare is missing in the slot, and named as a line to declare it.
     write(&b.join("App/Bindings.generated"), "b's own\n");
     let r = w.build(&b, &[("FAKE_ERROR", "App/Bindings.generated".to_string()), ("FAKE_EXIT", "65".to_string())]);
     assert_eq!(r.code(), 65, "{}", r.all());
-    assert!(r.stderr().contains("which are not in the slot: App/Bindings.generated"), "{}", r.all());
+    assert!(r.stderr().contains("run again:\nignored_inputs:\n  - App/Bindings.generated\n"), "{}", r.all());
     Ok(())
 }
 

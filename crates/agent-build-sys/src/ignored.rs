@@ -1,7 +1,6 @@
 //! Git-ignored paths: the ones a project declares in `.agents/agent-build/config.yaml` are mirrored into the
 //! slot like tracked files (only differing files written, extras removed); the ones it does not
 //! declare are named when a failed build was looking for them (precondition P8).
-use crate::git;
 use crate::sync::{copy_if_differs, remove};
 use std::collections::HashSet;
 use std::fs;
@@ -73,13 +72,32 @@ fn unchanged_since_last_copy(src: &fs::Metadata, dst: &Path) -> bool {
         && d.modified().ok().is_some_and(|t| src.modified().ok() == Some(t))
 }
 
-/// Of the paths a failed build mentioned, those that exist in the worktree, are missing from the
-/// slot and are git-ignored there: the build needed a file sync does not carry.
+/// Of the paths a failed build mentioned, those the worktree has and the slot does not. Sync makes
+/// tracked and non-ignored files equal, so these are git-ignored (in the repository or any
+/// submodule) or inside a nested repository sync leaves out; no need to ask git which. Each is
+/// named as listing it under `ignored_inputs` would bring it: through symbolic links to the real
+/// path, and up to the topmost directory missing from the slot (the whole `.xcframework`, not
+/// the header an error named).
 pub fn missing_in_slot(worktree: &Path, slot: &Path, mentioned: &[String]) -> Vec<String> {
-    mentioned
-        .iter()
-        .filter(|p| worktree.join(p).exists() && fs::symlink_metadata(slot.join(p)).is_err() && git::is_ignored(worktree, p))
-        .take(5)
-        .cloned()
-        .collect()
+    let mut out: Vec<String> = Vec::new();
+    for p in mentioned {
+        let Some(real) = worktree.join(p).canonicalize().ok().and_then(|r| r.strip_prefix(worktree).ok().map(Path::to_path_buf)) else {
+            continue; // not in the worktree either, or outside it: nothing a declaration would bring
+        };
+        if real.as_os_str().is_empty() || slot.join(&real).exists() {
+            continue;
+        }
+        let mut top = real.as_path();
+        while let Some(parent) = top.parent().filter(|d| !d.as_os_str().is_empty() && !slot.join(d).exists()) {
+            top = parent;
+        }
+        let top = top.to_string_lossy().into_owned();
+        if !out.contains(&top) {
+            out.push(top);
+        }
+        if out.len() == 5 {
+            break;
+        }
+    }
+    out
 }

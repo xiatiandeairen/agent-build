@@ -45,7 +45,7 @@
 | P5 | 编译流程里的脚本和代码生成器不改写被 git 跟踪的文件；生成物放构建目录，必须放仓库里的内容没变时不重写 | 同上 |
 | P6 | 编译结果只取决于源码和工具链；宏插件这类构建工具编出来的结果可复现 | 照常正确编译，复用变少；不自动检测，见 G6 |
 | P7 | 缓存只在单机内共享 | — |
-| P8 | 从干净的 git 检出、在任意目录下直接运行 xcodebuild 就能编过（不写死 worktree 的绝对路径，不往构建目录之外写东西）；编译需要的东西由工程自己在 SwiftPM 解析或构建步骤里准备；依赖被 git 忽略的本地文件（生成代码、`Pods/`、编好的 xcframework）时，在仓库根目录的 `.agents/agent-build/config.yaml` 里声明（未提交、未忽略的改动会照常同步） | 没声明的被忽略文件不在槽里（换 worktree 时清掉上一个 worktree 留下的，见 S2），编译失败；错误里带着它的路径时，agb 点名它是哪个被忽略的文件、该怎么声明（只报符号名、不报路径的错误无从点名） |
+| P8 | 从干净的 git 检出、在任意目录下直接运行 xcodebuild 就能编过（不写死 worktree 的绝对路径，不往构建目录之外写东西）；编译需要的东西由工程自己在 SwiftPM 解析或构建步骤里准备；依赖被 git 忽略的本地文件（生成代码、`Pods/`、编好的 xcframework）时，在仓库根目录的 `.agents/agent-build/config.yaml` 里声明（未提交、未忽略的改动会照常同步） | 没声明的被忽略文件不在槽里（换 worktree 时清掉上一个 worktree 留下的，见 S2），编译失败；错误里带着它的路径时，agb 给出可直接追加进声明文件的 `ignored_inputs` 片段（只报符号名、不报路径的错误无从点名） |
 
 ### 核心例子
 
@@ -258,7 +258,7 @@ build 和 test 走同一条流程，共 6 步；每步对应下面一个机制�
 | 阶段耗时：解析依赖、依赖图、规划、执行 | build log 顶层各节的 `duration` | 同上 |
 | P4 没满足的 target | `build-results` 里有"caching requires explicit module build"警告时，Swift 编译任务都没有缓存提示的 target | 同上 |
 | P5 被改写的文件 | 编完在槽里 `git status` | 约 0.4 秒（实测） |
-| P8 缺的被忽略文件（只在编译失败时） | 从错误里找出槽内路径，挑出 worktree 里有、槽里没有、被 git 忽略的 | 无 |
+| P8 缺的被忽略文件（只在编译失败时） | 从错误里找出槽内路径，挑出 worktree 里有、槽里没有的：同步保证被跟踪和未忽略的文件两边一致，缺的只会是被忽略的文件（主仓库或子模块里）或嵌套仓库，不必再问 git。按声明后能带进来的路径给出：符号链接解析到真实路径，再上溯到槽里缺失的最上层目录（整个 `.xcframework`，而不是报错里的头文件）；以 `ignored_inputs:` 片段输出，可直接追加进声明文件 | 无 |
 | 结果包、产物、归档路径（编译失败时只给结果包；没编译的 test-without-building 不给产物） | worktree 的 `.agents/agent-build/output/` | 产物克隆 0.43 秒（Swiftfin 1.1G，实测） |
 | 汇总行：结果、槽、同步耗时、编译耗时、命中/未命中、错误数、警告数、日志位置 | 以上各项 | 无 |
 
@@ -270,7 +270,7 @@ build 和 test 走同一条流程，共 6 步；每步对应下面一个机制�
 ```
 /Users/me/my-app/App/Login.swift:42:9: error: Cannot find 'session' in scope
 agb: phases resolve=7.7s graph=5.5s plan=2.0s execute=18.6s
-agb: precondition P4 not met: App (explicit modules off) — their Swift compiles are not cached
+agb: uncached Swift: App (explicit modules off) — set SWIFT_ENABLE_EXPLICIT_MODULES=YES on these targets so their Swift compiles are cached
 agb: top misses: MXAIModule 15, MXAIUIModule 8
 agb: results=/Users/me/my-app/.agents/agent-build/output/result.xcresult
 agb: failed slot=my-app-1a2b3c4d sync=1.1s build=35.9s cache hit=46 miss=23 errors=1 warnings=12 log=/Users/me/my-app/.agents/agent-build/output/build.log
@@ -345,7 +345,7 @@ agent-build 只负责两件事：把 worktree 原样同步进固定路径的槽�
 | N1 | agent-build | 同步漏了变化：内容变了的文件没重写，或槽里有 worktree 没有的文件，包括上一个 worktree 留下、这个 worktree 没声明的被忽略文件 | 结果和从零编译不一致（G5 失败） | 这是我们的 bug，用例守住：任一提交和未提交状态同步后，槽里的被跟踪和未忽略文件与 worktree 逐字节相同；换 worktree 后，槽里的被忽略文件只有这个 worktree 声明的（S2） |
 | N2 | Xcode | 增量判断或缓存 key 出错 | 结果错或报了不该有的错 | 不重试、不清理；保留完整日志。用户可自己 `clean build` 或删槽 |
 | N3 | Xcode | Xcode 升级改了缓存行为（P2） | 命中率变化 | 不保证；升级后重新验证 |
-| N4 | 工程 | 依赖被 git 忽略的本地文件（P8） | 在槽里编不过 | 声明进 `.agents/agent-build/config.yaml`（D9）；没声明时编译失败，输出点名缺的被忽略文件 |
+| N4 | 工程 | 依赖被 git 忽略的本地文件（P8） | 在槽里编不过 | 声明进 `.agents/agent-build/config.yaml`（D9）；没声明时编译失败，输出给出可直接追加的 `ignored_inputs` 片段 |
 | N5 | 工程 | 构建脚本写死了 worktree 的绝对路径，或往槽和 DerivedData 之外写东西 | 编译读写到错误位置，可能串到别的 worktree | 不检测；属于 P8（从干净检出、任意路径都能编）的一部分 |
 | N6 | 工程 | 没开 explicit modules（P4）、改写被跟踪文件（P5）、宏插件不可复现（P6） | 正确但变慢；P5 还会让每次同步都把被改写的文件改回去，触发重编 | P4、P5 在输出里指出；P6 只列未命中最多的 target |
 | N7 | 工程 | 子模块在调用方 worktree 里没初始化（P3） | 槽里同样没有，编不过 | 原样镜像 worktree，不替工程联网初始化 |

@@ -58,7 +58,7 @@ When agents work in many worktrees, every new worktree gets its own DerivedData,
 | Switching back to a branch built earlier compiles it again | Turns on Xcode's compilation cache in the slot, so anything compiled once is served from it |
 | Two agents building the same project trample each other | Builds of one project take turns; the second waits, then builds incrementally in the warm slot. Different projects never wait for each other |
 | Thousands of lines of output fill an agent's context | Prints only errors (compiler format, worktree paths), failed tests and one summary line; the full output goes to a log |
-| Nobody can tell why a build is slow | Reports time per phase, cache hits and misses, the targets with the most misses, and which [precondition](#preconditions) is not met |
+| Nobody can tell why a build is slow | Reports time per phase, cache hits and misses, the targets with the most misses, and what to change when a [precondition](#preconditions) is not met |
 
 On the sample app in this repository (Xcode 27.2, Apple Silicon, measured 2026-11-23), a new worktree's first build takes 4.8 s with plain `xcodebuild` and 1.3 s with `agb`, which also prints 5 lines instead of 646. On a 2,400-file app, an earlier prototype of the same design took a new worktree's first build from 178 s to 45 s; this version has not been measured there yet.
 
@@ -137,7 +137,7 @@ agb: failed slot=app-c1147f35 sync=0.0s build=1.8s cache hit=0 miss=4 errors=1 w
 ```
 
 - Errors are printed the way compilers print them, with worktree paths, so editors and agents can jump to them. Warnings are counted; the full list is in the result bundle and the log.
-- Failed tests appear as `agb: test failed: <test>: <message>`. A target that misses a precondition appears as `agb: precondition P4 not met: …`.
+- Failed tests appear as `agb: test failed: <test>: <message>`. When the project misses a [precondition](#preconditions), agb says what to change, e.g. `agb: uncached Swift: App (explicit modules off) — set SWIFT_ENABLE_EXPLICIT_MODULES=YES on these targets …`.
 - Errors Xcode recorded in a build that still succeeded (typically a build script that printed `error:` and exited 0) appear as `agb: error that did not fail the build: …` and are not counted in `errors=`.
 - When a failed build leaves no result bundle (for example, the project cannot be read), the last 30 lines of the raw output are printed instead.
 - Any `xcodebuild` or `cargo` command can take `agb` in front. Calls that do not build in the slot (`-list`, `-showBuildSettings`, `-version`, `-exportArchive`, `-create-xcframework`, `-resolvePackageDependencies`, a lone `clean`, and cargo's `fmt`, `add`, `update`, `clippy --fix`, `clean` and the like) print one line, `agb: not a slot build; running as is: …`, then run exactly as without agb: in the current directory, with your arguments, environment, output and exit code.
@@ -197,7 +197,7 @@ agent-build is fast and correct when these hold; it does not fix a project that 
 | P5 | Build scripts do not rewrite tracked files | Correct but slower; the files are reported |
 | P6 | Build tools such as macro plugins are reproducible | Correct but slower; see the self-check below |
 | P7 | The cache is shared on one machine only | — |
-| P8 | A clean checkout builds with plain `xcodebuild` from any directory; git-ignored files the build needs are declared in `.agents/agent-build/config.yaml` | The build fails; when the error mentions the missing ignored file's path, agb names it and says how to declare it |
+| P8 | A clean checkout builds with plain `xcodebuild` from any directory; git-ignored files the build needs are declared in `.agents/agent-build/config.yaml` | The build fails; when the error mentions the missing file's path, agb prints the `ignored_inputs` lines to append to that file |
 
 P6 self-check: delete only the built macro plugin in the slot's DerivedData and build again. If the hit count drops, the plugin binary is not reproducible.
 
@@ -263,7 +263,7 @@ No. agent-build is for command-line `xcodebuild` and `cargo`, run by agents, scr
 <details>
 <summary><b>Is the result the same as a clean build?</b></summary>
 
-That is the design goal: a result is reused only when every input that affects it is the same. It holds as long as the project meets the [preconditions](#preconditions); when one is not met, agb reports which one instead of guessing.
+That is the design goal: a result is reused only when every input that affects it is the same. It holds as long as the project meets the [preconditions](#preconditions); when one is not met, agb says what to change instead of guessing.
 </details>
 
 <details>
