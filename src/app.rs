@@ -114,6 +114,15 @@ fn prepare(mut request: SlotBuild) -> Result<(Context, SlotBuild), Outcome> {
     }
     let cwd = env::current_dir().map_err(|e| usage(&format!("cannot read the current directory: {e}")))?;
     let worktree = git::toplevel(&cwd).map_err(|_| usage("run agb inside a git repository"))?;
+    // The repository found from here may only enclose this directory without tracking it; building
+    // then would take that whole repository for the project (a home directory kept in git).
+    if !git::tracks_any(&cwd) {
+        return Err(usage(&format!(
+            "git does not track any file in {} (the repository at {} only encloses it); run agb in a directory git tracks, or `git add` this one",
+            cwd.display(),
+            worktree.display()
+        )));
+    }
     git::head(&worktree).map_err(|_| usage("the repository has no commit yet"))?;
     let prefix = git::prefix(&cwd).unwrap_or_default();
     let mut dirs = config::dirs(|k| env::var(k).ok()).ok_or_else(|| usage("HOME is not set"))?;

@@ -57,6 +57,7 @@
 | A1.5 | 在 worktree 子目录里运行 → xcodebuild 的工作目录是槽里同一子目录；输出路径改写成 worktree 子目录下的路径 | 34% 的工程在子目录，这条路径零测试；算错时 xcodebuild 在槽根目录运行，找不到工程 | 集成 | 已实现 |
 | A1.7 | `-workspace`、`-project`、`-xctestrun` 的值是 worktree 里的绝对路径（含经符号链接的写法）→ 改写成槽里的同一路径，各提示一行；worktree 之外的路径不动；指向 worktree 的 `.agents/agent-build/output/` 的（绝对或相对）→ 给 xcodebuild 这个 worktree 里的绝对路径，不提示（槽里没有这份） | 7% 的 CI 用 `$GITHUB_WORKSPACE/…` 指工程；原样传过去编的是 worktree 里的工程，同步白做，G1/G2 悄悄失效；output 里的 `.xctestrun` 被改指到槽里不存在的文件 | 单元；集成 | 已实现 |
 | A1.8 | 带 `-clonedSourcePackagesDirPath` → 和其他输出位置参数一样丢掉并提示一行，包检出留在槽里 | 指向槽外时包在每次的新路径上编，缓存不命中 | 单元 | 已实现 |
+| A1.9 | 运行目录只是被一个 git 仓库包着、没有被它跟踪（用 git 管理的 home 下一个没用 git 的项目）→ 退出码 64，说明 git 没有跟踪这个目录，不建槽，不往那个仓库里写 output；同一仓库被跟踪的子目录照常编译 | 把外面整个仓库当成项目，home 里所有未跟踪的文件（下载、文档）被复制进槽 | 集成 | 已实现 |
 | A2.1 | 槽目录名 = origin 最后一段 + 地址哈希 8 位；fork 同名不撞；没有 origin 时用主仓库 git 目录算；同一仓库的各 worktree 得到同一个名字 | 不同项目共用一个槽（结果错），或同一项目分到两个槽（变冷） | 单元 | 已实现 |
 | A3.1 | 解析 `git status --porcelain -z`：首条以空格开头、文件名含空格、空输出 | 已踩过的"路径丢首字符" | 单元 | 已实现 |
 | A4.1 | 槽的 `.git` 是空目录或只有 `HEAD`（克隆中途被杀），缓存目录又在另一个 git 仓库里（home 用 git 管理）→ 退出码 0，槽重新克隆、HEAD 等于 worktree 的提交、逐字节相同；外面那个仓库的 HEAD、reflog、status、index、未提交的改动和根目录文件都不变。外面没有仓库时同样下一次就恢复 | 按目录找仓库时 git 越过坏掉的槽找到外面的仓库，把它切到项目提交、丢掉它未提交的改动、把项目文件写进它的根目录；没有外面的仓库时永远报 not a git repository | 集成 | 已实现 |
