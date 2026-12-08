@@ -19,14 +19,20 @@ use std::path::Path;
 /// Returns how many files were written. With `clear`, the slot has changed hands: git-ignored files
 /// not among these declared paths are removed, in each submodule too (`switch`).
 pub fn sync(worktree: &Path, slot: &Path, clear: Option<&[String]>) -> io::Result<usize> {
-    // A fresh clone has HEAD at the right commit but an empty index, so it always needs a checkout.
-    let fresh = !slot.join(".git").exists();
-    if fresh {
-        let _ = fs::remove_dir_all(slot); // a half-made slot is useless; a missing one is fine
-        git::clone_local(&git::common_dir(worktree)?, slot)?;
-    }
     let want = git::head(worktree)?;
-    if fresh || git::head(slot).ok().as_deref() != Some(want.as_str()) {
+    // Whether the slot is usable is not checked beforehand: reading its HEAD from `<slot>/.git` fails
+    // for a missing, half-made or broken slot, which is then made again (git.rs says why it is
+    // named, not found). A fresh clone has HEAD at some commit but an empty index, so it always
+    // needs a checkout.
+    let have = match git::slot_head(slot) {
+        Ok(sha) => Some(sha),
+        Err(_) => {
+            remove(slot)?;
+            git::clone_local(&git::common_dir(worktree)?, slot)?;
+            None
+        }
+    };
+    if have.as_deref() != Some(want.as_str()) {
         if !git::has_commit(slot, &want) {
             git::fetch_head(slot, worktree)?;
         }
@@ -68,7 +74,7 @@ fn overlay(worktree: &Path, slot: &Path) -> io::Result<usize> {
     let wanted = git::status(worktree)?;
     let wanted_paths: HashSet<&str> = wanted.iter().map(|e| e.path.as_str()).collect();
     let mut restore = Vec::new();
-    for e in git::status(slot)? {
+    for e in git::slot_status(slot)? {
         if wanted_paths.contains(e.path.as_str()) {
             continue;
         }
@@ -93,11 +99,10 @@ fn overlay(worktree: &Path, slot: &Path) -> io::Result<usize> {
 }
 
 /// An initialised submodule is mirrored recursively; an uninitialised one stays empty in the slot.
+/// The slot's side needs no check: `sync` makes a submodule slot that is not a usable checkout of
+/// its own (the empty directory git leaves for a gitlink, say) again.
 fn submodule(src: &Path, dst: &Path, clear: Option<&[String]>) -> io::Result<usize> {
     if git::is_own_checkout(src) {
-        if !git::is_own_checkout(dst) {
-            let _ = fs::remove_dir_all(dst); // an empty gitlink directory, or a stale non-checkout
-        }
         return sync(src, dst, clear);
     }
     if dst.join(".git").exists() {
@@ -157,7 +162,7 @@ fn make_parent(path: &Path) -> io::Result<()> {
 /// the worktree although sync had made them equal.
 pub fn rewritten_by_build(worktree: &Path, slot: &Path) -> io::Result<Vec<String>> {
     let mut out = Vec::new();
-    for e in git::status(slot)? {
+    for e in git::slot_status(slot)? {
         if e.is_untracked() {
             continue;
         }

@@ -1,12 +1,57 @@
 //! Git commands. Reads of the caller's worktree use --no-optional-locks so they never rewrite its
 //! index; hooks are disabled; nothing here talks to a remote (fetches and clones use local paths).
+//!
+//! The caller's side is found the way git finds it, from a directory and the caller's environment.
+//! A slot is never found that way: its repository is named (`<slot>/.git`), and the variables that
+//! point git at the caller's repository are removed. Found from a directory, a slot whose `.git`
+//! is empty or half made resolves to whatever repository encloses the cache (a home directory kept
+//! in git), and `GIT_INDEX_FILE` set by `git commit` for its hooks makes the slot's checkout write
+//! the caller's commit; named, a broken slot fails, and `sync` makes it again.
 use agent_build_core::status::{self, Entry};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
-fn git(dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> io::Result<Vec<u8>> {
-    let mut child = Command::new("git")
+/// Which repository a command acts on.
+#[derive(Clone, Copy)]
+enum At<'a> {
+    /// The caller's: found from this directory, with the caller's environment.
+    Caller(&'a Path),
+    /// A slot checkout: `<dir>/.git` and `<dir>`, named; the caller's repository variables removed.
+    Slot(&'a Path),
+    /// No repository yet (a clone runs here); the caller's repository variables removed.
+    Outside(&'a Path),
+}
+
+/// The variables that tie git to one repository, as git lists them for a hook that works on
+/// another repository (githooks(5)): `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, ...
+fn local_env_vars() -> &'static [String] {
+    static VARS: OnceLock<Vec<String>> = OnceLock::new();
+    VARS.get_or_init(|| {
+        let out = Command::new("git").args(["rev-parse", "--local-env-vars"]).stdin(Stdio::null()).output();
+        out.ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).lines().map(String::from).collect())
+            .unwrap_or_default()
+    })
+}
+
+fn git(at: At, args: &[&str], stdin: Option<&[u8]>) -> io::Result<Vec<u8>> {
+    let mut cmd = Command::new("git");
+    let dir = match at {
+        At::Caller(dir) => dir,
+        At::Slot(dir) | At::Outside(dir) => {
+            for var in local_env_vars() {
+                cmd.env_remove(var);
+            }
+            if let At::Slot(_) = at {
+                cmd.arg(format!("--git-dir={}", dir.join(".git").display())).arg(format!("--work-tree={}", dir.display()));
+            }
+            dir
+        }
+    };
+    let mut child = cmd
         .args(["--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "advice.detachedHead=false"])
         .args(args)
         .current_dir(dir)
@@ -26,58 +71,68 @@ fn git(dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> io::Result<Vec<u8>> {
     }
 }
 
-fn text(dir: &Path, args: &[&str]) -> io::Result<String> {
-    Ok(String::from_utf8_lossy(&git(dir, args, None)?).trim_end_matches('\n').to_string())
+fn text(at: At, args: &[&str]) -> io::Result<String> {
+    Ok(String::from_utf8_lossy(&git(at, args, None)?).trim_end_matches('\n').to_string())
 }
 
 /// Root of the worktree containing `dir`, as a physical path.
 pub fn toplevel(dir: &Path) -> io::Result<PathBuf> {
-    PathBuf::from(text(dir, &["rev-parse", "--show-toplevel"])?).canonicalize()
+    PathBuf::from(text(At::Caller(dir), &["rev-parse", "--show-toplevel"])?).canonicalize()
 }
 
 /// `dir` relative to its worktree root: "" or "Modules/".
 pub fn prefix(dir: &Path) -> io::Result<String> {
-    text(dir, &["rev-parse", "--show-prefix"])
+    text(At::Caller(dir), &["rev-parse", "--show-prefix"])
 }
 
 /// The main repository's git directory, shared by all its worktrees.
 pub fn common_dir(dir: &Path) -> io::Result<PathBuf> {
-    Ok(PathBuf::from(text(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?))
+    Ok(PathBuf::from(text(At::Caller(dir), &["rev-parse", "--path-format=absolute", "--git-common-dir"])?))
 }
 
 pub fn origin(dir: &Path) -> Option<String> {
-    text(dir, &["config", "--get", "remote.origin.url"]).ok().filter(|s| !s.is_empty())
+    text(At::Caller(dir), &["config", "--get", "remote.origin.url"]).ok().filter(|s| !s.is_empty())
 }
 
 pub fn head(dir: &Path) -> io::Result<String> {
-    text(dir, &["rev-parse", "--verify", "HEAD"])
+    text(At::Caller(dir), &["rev-parse", "--verify", "HEAD"])
 }
+
+/// The slot's HEAD, read from `<slot>/.git` only: fails when the slot is missing, half made or broken.
+pub fn slot_head(slot: &Path) -> io::Result<String> {
+    text(At::Slot(slot), &["rev-parse", "--verify", "HEAD"])
+}
+
+const STATUS: [&str; 6] = ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all", "--no-renames"];
 
 pub fn status(dir: &Path) -> io::Result<Vec<Entry>> {
-    let out = git(dir, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all", "--no-renames"], None)?;
-    Ok(status::parse(&String::from_utf8_lossy(&out)))
+    Ok(status::parse(&String::from_utf8_lossy(&git(At::Caller(dir), &STATUS, None)?)))
 }
 
-pub fn has_commit(dir: &Path, sha: &str) -> bool {
-    git(dir, &["cat-file", "-e", &format!("{sha}^{{commit}}")], None).is_ok()
+pub fn slot_status(slot: &Path) -> io::Result<Vec<Entry>> {
+    Ok(status::parse(&String::from_utf8_lossy(&git(At::Slot(slot), &STATUS, None)?)))
+}
+
+pub fn has_commit(slot: &Path, sha: &str) -> bool {
+    git(At::Slot(slot), &["cat-file", "-e", &format!("{sha}^{{commit}}")], None).is_ok()
 }
 
 /// Bring the worktree's HEAD commit into the slot, from the worktree itself (a local path).
 pub fn fetch_head(slot: &Path, worktree: &Path) -> io::Result<()> {
-    git(slot, &["fetch", "-q", "--no-tags", "--no-recurse-submodules", &worktree.to_string_lossy(), "HEAD"], None).map(drop)
+    git(At::Slot(slot), &["fetch", "-q", "--no-tags", "--no-recurse-submodules", &worktree.to_string_lossy(), "HEAD"], None).map(drop)
 }
 
 /// Move the slot to `sha`, dropping any local change and untracked file (ignored files stay).
 pub fn checkout(slot: &Path, sha: &str) -> io::Result<()> {
-    git(slot, &["checkout", "-q", "-f", "--detach", sha], None)?;
-    git(slot, &["clean", "-q", "-ffd"], None).map(drop)
+    git(At::Slot(slot), &["checkout", "-q", "-f", "--detach", sha], None)?;
+    git(At::Slot(slot), &["clean", "-q", "-ffd"], None).map(drop)
 }
 
 /// Git-ignored files and directories of this checkout (not of its submodules), relative to it,
 /// without a trailing `/`. A directory whose whole content is ignored is one entry; an ignored
 /// repository of its own is not listed.
-pub fn ignored(dir: &Path) -> io::Result<Vec<String>> {
-    let out = git(dir, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], None)?;
+pub fn ignored(slot: &Path) -> io::Result<Vec<String>> {
+    let out = git(At::Slot(slot), &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], None)?;
     Ok(String::from_utf8_lossy(&out).split('\0').filter(|p| !p.is_empty()).map(|p| p.trim_end_matches('/').to_string()).collect())
 }
 
@@ -87,12 +142,12 @@ pub fn restore(slot: &Path, paths: &[String]) -> io::Result<()> {
         return Ok(());
     }
     let list = paths.join("\0");
-    git(slot, &["checkout", "-q", "HEAD", "--pathspec-from-file=-", "--pathspec-file-nul"], Some(list.as_bytes())).map(drop)
+    git(At::Slot(slot), &["checkout", "-q", "HEAD", "--pathspec-from-file=-", "--pathspec-file-nul"], Some(list.as_bytes())).map(drop)
 }
 
 /// Paths of submodules (gitlinks) recorded in the index.
 pub fn gitlinks(dir: &Path) -> io::Result<Vec<String>> {
-    let out = git(dir, &["ls-files", "-s", "-z"], None)?;
+    let out = git(At::Caller(dir), &["ls-files", "-s", "-z"], None)?;
     Ok(String::from_utf8_lossy(&out)
         .split('\0')
         .filter(|e| e.starts_with("160000 "))
@@ -100,7 +155,7 @@ pub fn gitlinks(dir: &Path) -> io::Result<Vec<String>> {
         .collect())
 }
 
-/// True when `dir` is the root of its own checkout (an initialised submodule), not a plain directory.
+/// True when the caller's `dir` is the root of its own checkout (an initialised submodule), not a plain directory.
 pub fn is_own_checkout(dir: &Path) -> bool {
     dir.join(".git").exists() && toplevel(dir).ok() == dir.canonicalize().ok()
 }
@@ -109,5 +164,5 @@ pub fn is_own_checkout(dir: &Path) -> bool {
 pub fn clone_local(from_git_dir: &Path, to: &Path) -> io::Result<()> {
     let parent = to.parent().unwrap_or(Path::new("/"));
     std::fs::create_dir_all(parent)?;
-    git(parent, &["clone", "-q", "--no-checkout", &from_git_dir.to_string_lossy(), &to.to_string_lossy()], None).map(drop)
+    git(At::Outside(parent), &["clone", "-q", "--no-checkout", &from_git_dir.to_string_lossy(), &to.to_string_lossy()], None).map(drop)
 }
