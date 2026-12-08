@@ -120,7 +120,14 @@ fn a_workspace_with_a_local_mixed_package_in_a_subdirectory_builds_incrementally
     let resolve =
         real(&w, &ios, &["xcodebuild", "-resolvePackageDependencies", "-workspace", "SampleWorkspace.xcworkspace", "-scheme", "App"]);
     assert_eq!(resolve.code(), 0, "{}", resolve.all());
-    assert!(!resolve.stderr().contains("agb: products="), "resolving packages pointed at products: {}", resolve.all());
+    assert!(
+        resolve.stderr().starts_with("agb: not a slot build; running as is: xcodebuild -resolvePackageDependencies"),
+        "{}",
+        resolve.all()
+    );
+    let list = real(&w, &ios, &["xcodebuild", "-list", "-workspace", "SampleWorkspace.xcworkspace"]);
+    assert_eq!(list.code(), 0, "{}", list.all());
+    assert!(list.stdout().contains("App"), "-list did not list the schemes: {}", list.all());
 }
 
 // A13

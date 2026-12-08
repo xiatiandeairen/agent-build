@@ -1,13 +1,14 @@
 //! Steps 5 and 6 of `agb cargo`: run cargo in the slot with the slot's target directory and no
 //! rustc wrapper, keep its full output in the worktree's log, then report from cargo's JSON
 //! messages: errors, failed tests, what was rebuilt, preconditions, products. `run` and `bench`
-//! show their program's output as is; `clean` shows cargo's.
-use crate::app::Context;
+//! show their program's output as is.
+use crate::app::{self, Context};
 use crate::build::text;
 use agent_build_core::args::Action;
 use agent_build_core::cargo::{self as args, Invocation, Kind};
 use agent_build_core::cargo_out::{self as msg, Diagnostic, Message, Stats, Unit};
 use agent_build_core::report::{self, Outcome};
+use agent_build_core::route::Tool;
 use agent_build_core::xcresult::Severity;
 use agent_build_core::{output, project, slot};
 use agent_build_sys::lock::SlotLock;
@@ -40,7 +41,7 @@ pub fn run(ctx: &Context, inv: &Invocation, lock: &SlotLock, sync_secs: f64) -> 
         eprintln!("agb: cannot ready the output directory {}: {e}", out.dir.display());
         return Outcome::SyncFailed;
     }
-    let program = std::env::var("AGENT_BUILD_CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let program = app::program(Tool::Cargo);
     let env = args::env(&text(&ctx.paths.target));
     let set: Vec<String> =
         args::WRAPPER_VARS.iter().filter(|k| std::env::var(k).is_ok_and(|v| !v.is_empty())).map(|k| k.to_string()).collect();
@@ -104,9 +105,6 @@ fn listen(
         }
         (Stream::Err, _) => {
             write(line);
-            if inv.kind == Kind::Clean {
-                eprintln!("{}", output::to_caller(line, &src, &wt));
-            }
             heard.tail.push_back(line.to_string());
             if heard.tail.len() > TAIL {
                 heard.tail.pop_front();
@@ -127,7 +125,7 @@ fn finish(ctx: &Context, inv: &Invocation, heard: &Heard, root: &Path, ok: bool,
     }
     let failures = if inv.kind == Kind::Test { msg::test_failures(&heard.plain, &text(root)) } else { Vec::new() };
     failures.iter().for_each(|f| eprintln!("{}", report::test_failure_line(&show(f))));
-    if !ok && errors.is_empty() && failures.is_empty() && inv.kind != Kind::Clean {
+    if !ok && errors.is_empty() && failures.is_empty() {
         eprintln!("agb: the last {} lines of cargo's output:", heard.tail.len());
         heard.tail.iter().for_each(|l| eprintln!("{}", show(l)));
     }

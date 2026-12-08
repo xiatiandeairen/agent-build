@@ -5,6 +5,9 @@
 # Like xcodebuild, print paths under /private/var, /private/tmp and /private/etc without /private.
 here() { pwd -P | sed -E 's#^/private/(var|tmp|etc)/#/\1/#'; }
 [ -n "$FAKE_PWD" ] && here > "$FAKE_PWD"
+[ -n "$FAKE_PID" ] && echo "$$" > "$FAKE_PID"
+[ -n "$FAKE_STDIN" ] && cat > "$FAKE_STDIN"
+[ -n "$FAKE_ENV" ] && env > "$FAKE_ENV"
 [ -n "$FAKE_STARTED" ] && touch "$FAKE_STARTED"
 [ -n "$FAKE_TOUCH" ] && echo "changed by the build" >> "$FAKE_TOUCH"
 [ -n "$FAKE_OUTPUT" ] && cat "$FAKE_OUTPUT"

@@ -132,6 +132,13 @@ pub fn output_lines(action: Action, ok: bool, products: Option<&str>, archive: &
     v
 }
 
+/// Before an invocation that does not build in the slot hands over to the tool, unchanged.
+pub fn as_is_line(tool: &str, args: &[String]) -> String {
+    let mut command = vec![tool.to_string()];
+    command.extend(args.iter().cloned());
+    format!("{PREFIX} not a slot build; running as is: {}", command.join(" "))
+}
+
 pub fn dropped_line(flag_and_value: &str) -> String {
     format!("{PREFIX} ignored {flag_and_value}: output locations are managed by agb")
 }
@@ -226,7 +233,6 @@ mod tests {
         assert_eq!(output_lines(Action::Test, true, Some(p), a, None).len(), 1, "no results line without a bundle");
         assert_eq!(output_lines(Action::Test, true, None, a, Some(r)), [format!("agb: results={r}")], "nothing built, no products");
         assert_eq!(output_lines(Action::Archive, true, None, a, None), [format!("agb: archive={a}")]);
-        assert!(output_lines(Action::Info, true, None, a, None).is_empty());
         assert_eq!(
             output_lines(Action::Build, false, Some(p), a, Some(r)),
             [format!("agb: results={r}")],
@@ -244,13 +250,15 @@ mod tests {
         assert_eq!(nonfatal_error_line(Some("/w/x.sh:3"), "boom"), "agb: error that did not fail the build: /w/x.sh:3: boom");
     }
 
-    // A7.6
+    // A7
     #[test]
     fn prints_issues_as_compilers_do_and_marks_its_own_lines() {
         assert_eq!(issue_line(Some("/w/A.swift:3:7"), Severity::Error, "boom"), "/w/A.swift:3:7: error: boom");
         assert_eq!(issue_line(None, Severity::Warning, "w"), "warning: w");
         assert_eq!(test_failure_line("S/t(): no"), "agb: test failed: S/t(): no");
         assert!(tail_header(30).starts_with("agb: ") && started_line("s", "/l").contains("/l"));
+        assert_eq!(as_is_line("cargo", &["fmt".into(), "--check".into()]), "agb: not a slot build; running as is: cargo fmt --check");
+        assert_eq!(as_is_line("xcodebuild", &[]), "agb: not a slot build; running as is: xcodebuild");
     }
 
     // A6.1

@@ -95,7 +95,7 @@ G8 代码质量是贯穿的约束，不参与排序。
 | D2 | 排队与资源管控 | 交给 aq；agent-build 只用槽锁保证同一槽不被同时写 | 复用现有机制，不另造一套 |
 | D3 | 产物 | 交给调用方的东西（产物、结果包、归档、日志）放在调用方 worktree 的 `.agents/agent-build/output/`，只被这个 worktree 下次产出同类东西的运行替换；产物在槽锁内用 APFS 克隆从槽里复制过去 | 槽是同项目所有 worktree 共用的，留在槽里会被别的 worktree 的编译改写：build-for-testing 和 test-without-building 之间、编完到装上模拟器之间都会拿错二进制。克隆 Swiftfin 1.1G 产物 0.43 秒（实测）。比过：每个 worktree 一个槽（丢掉共享的增量编译）、按 worktree 改编译设置的输出目录（换 worktree 就要重新链接）、编完继续持锁到调用方用完（别人都得等）、放在 XDG 缓存里（要另做回收；放进 worktree 随 worktree 删） |
 | D4 | 编译前步骤 | 不提供；编译需要的东西归工程自己准备（前提 P8） | 职责边界：工程怎么准备是接入方的事 |
-| D5 | 命令形态 | 在原命令前加 `agb`（agent-build 的命令名；不用 `ab`，因为 macOS 自带 `/usr/sbin/ab`）：`agb xcodebuild …`、`agb cargo …`；只接受这两个，cargo 只接受编译类子命令和 `clean` | agent 只需加一个词；agb 只管编译，改源码、发布、查询的命令直接用原工具 |
+| D5 | 命令形态 | 在原命令前加 `agb`（agent-build 的命令名；不用 `ab`，因为 macOS 自带 `/usr/sbin/ab`）：`agb xcodebuild …`、`agb cargo …`；只接受这两个。会编译的调用进槽，其余在调用目录原样执行（exec，先打一行提示），和不加 agb 一样 | agent 只需加一个词，不用判断哪些命令能交给 agb。比过：只接编译类、其余以 64 拒绝（agent 要记例外，被拒后去掉 agb 重试）；其余也进槽（`-list` 因注入 `-derivedDataPath` 失败，`cargo fmt` 改的是槽里的文件、下次同步就被冲掉）。判定按"会不会编译"而不按动作词：xcodebuild 不写动作时默认就是 build，只认动作词会让它在 worktree 里悄悄冷编；判错的代价不对称，漏进直通是静默冷编，误进槽是明着报错，所以直通时打一行提示 |
 | D6 | 项目名与位置 | agent-build，`~/Workspace/self/agent-build` | 直白，和 agent-verify 同一风格，不绑定语言 |
 | D7 | 技术选型 | Rust，照搬 agent-quay 的工程骨架（core / sys / 二进制三层、clippy deny、just check），零第三方依赖 | 以后扩到 Rust 和 Linux CI；复用你现有的骨架 |
 | D8 | 配置 | 全局只有 `cache_limit` 一项（XDG、YAML 平铺键值），不理解项目 | G7；配置不理解项目概念 |
@@ -110,10 +110,15 @@ G8 代码质量是贯穿的约束，不参与排序。
 
 ```
 agb xcodebuild <xcodebuild 参数...>
-agb cargo <build|check|test|bench|run|doc|clippy|rustc|clean> [参数...]
+agb cargo <cargo 参数...>
 ```
 
-cargo 的规则见 [Cargo](#cargoagb-cargo) 一节；下面说的是 xcodebuild。
+**进槽还是原样执行**：会编译的进槽；其余先在 stderr 打一行 `agb: not a slot build; running as is: <命令>`，再在调用目录用 exec 换成工具本身：不建槽、不拿锁、不同步、不改参数和环境（`CARGO_TARGET_DIR`、`RUSTC_WRAPPER` 照样生效）、不改输出，退出码和信号就是工具自己的，找不到工具为 127；不要求在 git 仓库里。
+
+- xcodebuild 进槽：带 `-scheme`、`-xctestrun` 或 `-testProductsPath`（xcodebuild 只在有它们时接受 `-derivedDataPath`），且没有不编译的模式参数（`-list`、`-show*`、`-version`、`-exportArchive`、`-create-xcframework`、`-resolvePackageDependencies`、`-exportLocalizations` 等），且不是只有 `clean`。所以 `-exportArchive` 在 worktree 里读 output 里的归档；只有 `clean` 时清的是 worktree 自己的 DerivedData，不碰同项目所有 worktree 共用的槽；`clean build` 会编译，进槽，clean 照样作用于槽。
+- cargo 进槽：`build`、`rustc`、`check`、`clippy`（不带 `--fix`）、`doc`、`test`、`bench`、`run` 及别名。`fmt`、`add`、`update`、`clippy --fix` 改的是 worktree 里的文件，原样执行正好落在 worktree；`clean` 同理不碰槽。
+
+cargo 的规则见 [Cargo](#cargoagb-cargo) 一节；下面说的是进槽的 xcodebuild。
 
 | 用法 | 例子 |
 | --- | --- |
@@ -121,9 +126,9 @@ cargo 的规则见 [Cargo](#cargoagb-cargo) 一节；下面说的是 xcodebuild�
 | 本机测试 | `agb xcodebuild test -scheme Modules-Package -destination 'id=…'` |
 | 从零编译 | `agb xcodebuild clean build -scheme App`（clean 交给 xcodebuild） |
 
-- 参数原样交给 xcodebuild；输出位置由工具接管：`-derivedDataPath`、`-archivePath`、`-resultBundlePath`、`-clonedSourcePackagesDirPath` 传了会被丢掉并提示。`-workspace`、`-project`、`-xctestrun` 的值是 worktree 里的绝对路径时（含经符号链接的写法），改指向槽里的同一份并提示，否则编的是 worktree 里的工程，同步白做。指向 worktree 的 `.agents/agent-build/output/` 的 `-xctestrun`（例如上一次 build-for-testing 的产物）不改指，相对路径补成绝对路径：槽里没有这份。`-resolvePackageDependencies` 按信息命令处理。产物、测试结果、归档、日志放在 worktree 的 `.agents/agent-build/output/`（D3），输出末尾给出各自的路径；要长期保留由调用方自己复制。`-exportArchive` 不编译，本期不支持。
+- 参数原样交给 xcodebuild；输出位置由工具接管：`-derivedDataPath`、`-archivePath`、`-resultBundlePath`、`-clonedSourcePackagesDirPath` 传了会被丢掉并提示。`-workspace`、`-project`、`-xctestrun` 的值是 worktree 里的绝对路径时（含经符号链接的写法），改指向槽里的同一份并提示，否则编的是 worktree 里的工程，同步白做。指向 worktree 的 `.agents/agent-build/output/` 的 `-xctestrun`（例如上一次 build-for-testing 的产物）不改指，相对路径补成绝对路径：槽里没有这份。产物、测试结果、归档、日志放在 worktree 的 `.agents/agent-build/output/`（D3），输出末尾给出各自的路径；要长期保留由调用方自己复制。
 - 终端输出：见 S5。
-- 退出码：0 成功；编译失败原样返回 xcodebuild 的退出码；64 参数错误（与 xcodebuild 自己的参数错误相同，sysexits 的 EX_USAGE）；125 同步失败（沿用 GNU env、timeout 表示"包装器自己失败"的惯例）；被信号终止为 128 + 信号号。
+- 退出码：0 成功；编译失败原样返回 xcodebuild 的退出码；原样执行时是工具自己的；64 参数错误（与 xcodebuild 自己的参数错误相同，sysexits 的 EX_USAGE）；125 同步失败（沿用 GNU env、timeout 表示"包装器自己失败"的惯例）；被信号终止为 128 + 信号号。
 
 ### 全局配置（可以没有）
 
@@ -173,16 +178,16 @@ $XDG_CACHE_HOME/agent-build/               全部可删，删了只会变慢
     └── output/                            交给调用方的东西；随 worktree 删
         ├── .gitignore                     内容是 *：整个目录不进 git，也就不会被同步进槽
         ├── Products/                      产物：编出产物的运行在槽锁内从槽里克隆过来；被这个 worktree 下次编出产物的运行替换
-        ├── result.xcresult                结果包：每次运行（信息命令除外）开头删掉，xcodebuild 直接写到这里
+        ├── result.xcresult                结果包：每次进槽的运行开头删掉，xcodebuild 直接写到这里
         ├── <scheme>.xcarchive             归档：archive 运行开头删掉所有旧的，xcodebuild 直接写到这里
         ├── target/                        cargo 的产物（本次要求的包的 .a、.dylib、可执行文件），路径与 target 目录里相同；被这个 worktree 下次 build、rustc 替换
-        ├── build.log                      xcodebuild 或 cargo 的完整输出：每次运行（信息命令除外）重写
+        ├── build.log                      xcodebuild 或 cargo 的完整输出：每次进槽的运行重写
         └── .staging/                      中间：克隆产物时先放这里，成功后改名为 Products/；中断留下的，下次运行开头删掉
 ```
 
 - 默认路径：`~/.config`、`~/.cache`。
 - **槽目录名**：origin 地址最后一段加地址哈希前 8 位，同名的不同仓库（例如 fork）不会撞；没有 origin 时用主仓库 git 目录路径算哈希。不需要配置。
-- **交给调用方的东西**在 worktree 的 output 里（D3）。每样只被这个 worktree 下次产出同类东西的运行替换：test-without-building 不动它要测的产物，信息命令什么都不动。别的 worktree 的编译碰不到它。
+- **交给调用方的东西**在 worktree 的 output 里（D3）。每样只被这个 worktree 下次产出同类东西的运行替换：test-without-building 不动它要测的产物，原样执行的调用什么都不动。别的 worktree 的编译碰不到它。
 - **磁盘占用** = 各项目槽大小之和，每个槽里的编译缓存不超过 `cache_limit`（编完超限就清掉），随项目数增长；my-app 一个槽约 8GB（本次实验观察值）。不用的项目直接删它的槽目录。每个 worktree 另有一份产物：克隆刚做完时不占额外空间，之后槽里被改写的部分才由这份单独占着，最多一份产物大小。
 
 ## 一次运行的流程与各机制
@@ -240,7 +245,7 @@ build 和 test 走同一条流程，共 6 步；每步对应下面一个机制�
 
 ### S5 输出与前提核对（G6）
 
-- **选择**：编译期间 xcodebuild 的原始输出只进日志，终端只有一行起始提示（含日志路径）；编完用 `xcrun xcresulttool` 读 agb 注入的结果包（`-resultBundlePath <worktree>/.agents/agent-build/output/result.xcresult`），按下表输出。只打印信息的命令（`-showBuildSettings`、`-list` 等）没有结果包，原样输出。
+- **选择**：编译期间 xcodebuild 的原始输出只进日志，终端只有一行起始提示（含日志路径）；编完用 `xcrun xcresulttool` 读 agb 注入的结果包（`-resultBundlePath <worktree>/.agents/agent-build/output/result.xcresult`），按下表输出。
 - **比过的候选**：从滚动的原始输出里按文字匹配取数（Apple 改输出格式就悄悄失效，同一个错误在原始输出里会重复多次）；原样转发全部输出（agent 要读几千行才找到错误）。结果包是 Xcode 给工具读的结构化结果，字段有类型。
 
 | 输出 | 来源（都是 xcresulttool 的 JSON） | 开销 |
@@ -303,11 +308,10 @@ agb: failed slot=my-app-1a2b3c4d sync=1.1s build=35.9s cache hit=46 miss=23 erro
 | `run`、`bench` | 编译并运行；程序自己的输出原样显示 |
 | `test` | 编译并测试；失败的测试按 `agb: test failed: 名字: 路径:行:列: 原因` 列出 |
 | `check`、`clippy`、`doc` | 只看诊断；不动 output 里的产物 |
-| `clean` | 清空槽里的 target 目录，cargo 的输出原样显示 |
-| 其他（`fmt`、`fix`、`clippy --fix`、`add`、`update`、`install`、`publish`、`metadata`、`tree` 等） | 退出码 64，提示直接用 cargo：改的是槽里的文件，下次同步就被冲掉；或写到槽外、或不编译 |
+| 其他（`clean`、`fmt`、`fix`、`clippy --fix`、`add`、`update`、`install`、`publish`、`metadata`、`tree`、第三方子命令等） | 原样执行（见[命令](#命令)） |
 
 - 参数：`--target-dir`、`--message-format` 和环境变量 `CARGO_TARGET_DIR` 由 agb 接管，传了丢掉并提示；`--manifest-path` 指向 worktree 时改指向槽里的同一份；`--` 之后原样交给程序或测试框架。
-- 退出码：cargo 自己的（编译失败 101）；64、125、128 + 信号号同 xcodebuild。
+- 退出码：cargo 自己的（编译失败 101）；125、128 + 信号号同 xcodebuild。
 
 **正确性（G5）**：Cargo 按源码文件的修改时间判断要不要重编，不看内容。两个 worktree 共用一个 target 目录时，旧提交的 worktree 文件更旧，Cargo 会直接用别的 worktree 编出的产物（实测 h2：1.3 秒、重编 0 个单元）。槽里只有一份源码，同步只重写内容变了的文件，重写的文件修改时间是新的，所以修改时间可信；A22 用旧提交、旧修改时间的 worktree 守住这一点。在同一个槽里 A→B→A 切换，切回后的 `libcore_ffi.a` 与冷编逐字节一致（rust-sdk，dev 与 release 各一组，实测）。
 

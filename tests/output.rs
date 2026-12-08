@@ -93,11 +93,6 @@ fn only_runs_that_make_an_output_replace_it() -> TestResult {
     assert_eq!(product(&a).as_deref(), Some("a\n"));
     assert!(!o.join(".staging").exists(), "a copy cut off by an earlier run is still there");
 
-    let before = tree(&o);
-    let info = w.run(&a, &["xcodebuild", "-showBuildSettings", "-scheme", "App"], &made_by(&w, "info"));
-    assert_eq!(info.code(), 0, "{}", info.all());
-    assert_eq!(tree(&o), before, "an information command changed the output");
-
     let args = w.path("args");
     let env = [made_by(&w, "x"), vec![("FAKE_ARGS", args.to_string_lossy().into_owned())]].concat();
     let test =

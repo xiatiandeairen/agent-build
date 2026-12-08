@@ -1,15 +1,13 @@
-//! What the caller asked for: `agb xcodebuild <args...>` (here) or `agb cargo <args...>` (`cargo`).
-//! Output locations belong to agb, so the flags that set them are dropped here,
-//! and the settings agb adds are listed in one place (`injected`).
+//! A slot build's xcodebuild arguments (`route` decides which invocations are one; `cargo` parses
+//! cargo's). Output locations belong to agb, so the flags that set them are dropped here, and the
+//! settings agb adds are listed in one place (`injected`).
 
-/// What the invocation does: builds (with a result bundle the report is read from), or only
-/// prints information such as `-showBuildSettings`, whose output the caller needs as is.
+/// What a slot build does, which decides what agb reads from its result bundle and hands back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Build,
     Test,
     Archive,
-    Info,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,27 +27,10 @@ pub struct Invocation {
 pub enum ArgError {
     Usage,
     NotXcodebuild(String),
-    Unsupported(String),
     MissingValue(String),
 }
 
-pub const USAGE: &str =
-    "usage: agb xcodebuild <xcodebuild arguments...>\n       agb cargo <build|check|test|bench|run|doc|clippy|rustc|clean> [arguments...]";
-
-/// Which build tool the caller named, with its parsed arguments.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Request {
-    Xcodebuild(Invocation),
-    Cargo(crate::cargo::Invocation),
-}
-
-/// `argv` is everything after the program name; the error is the message to print.
-pub fn request(argv: &[String]) -> Result<Request, String> {
-    match argv.split_first() {
-        Some((first, rest)) if first == "cargo" => crate::cargo::parse(rest).map(Request::Cargo).map_err(|e| e.message()),
-        _ => parse(argv).map(Request::Xcodebuild).map_err(|e| e.message()),
-    }
-}
+pub const USAGE: &str = "usage: agb xcodebuild <xcodebuild arguments...>\n       agb cargo <cargo arguments...>";
 
 impl ArgError {
     pub fn message(&self) -> String {
@@ -59,30 +40,14 @@ impl ArgError {
                 format!("write the command as `agb xcodebuild ...` (got `{w}`)")
             }
             ArgError::NotXcodebuild(w) => format!("only xcodebuild and cargo are supported (got `{w}`)\n{USAGE}"),
-            ArgError::Unsupported(f) => format!("{f} is not supported in this version: it does not build"),
             ArgError::MissingValue(f) => format!("{f} needs a value"),
         }
     }
 }
 
 const DROPPED: [&str; 4] = ["-derivedDataPath", "-archivePath", "-resultBundlePath", "-clonedSourcePackagesDirPath"];
-const UNSUPPORTED: [&str; 1] = ["-exportArchive"];
 const ACTIONS: [&str; 10] =
     ["build", "test", "archive", "clean", "analyze", "build-for-testing", "test-without-building", "install", "installsrc", "docbuild"];
-/// Flags that make xcodebuild print information instead of building.
-/// `-resolvePackageDependencies` builds nothing either; its package checkouts land in the slot's DerivedData.
-const INFO_FLAGS: [&str; 10] = [
-    "-list",
-    "-showBuildSettings",
-    "-showdestinations",
-    "-showsdks",
-    "-showTestPlans",
-    "-version",
-    "-help",
-    "-usage",
-    "-showComponent",
-    "-resolvePackageDependencies",
-];
 /// Flags that take no value: a bare word after them can still be an action.
 const BOOL_FLAGS: [&str; 17] = [
     "-resolvePackageDependencies",
@@ -115,9 +80,6 @@ pub fn parse(argv: &[String]) -> Result<Invocation, ArgError> {
     let mut i = 0;
     while i < rest.len() {
         let a = &rest[i];
-        if UNSUPPORTED.contains(&a.as_str()) {
-            return Err(ArgError::Unsupported(a.clone()));
-        }
         if DROPPED.contains(&a.as_str()) {
             let v = rest.get(i + 1).ok_or_else(|| ArgError::MissingValue(a.clone()))?;
             dropped.push(format!("{a} {v}"));
@@ -128,18 +90,13 @@ pub fn parse(argv: &[String]) -> Result<Invocation, ArgError> {
         i += 1;
     }
     let action = action_of(&args);
-    let builds = action != Action::Info && {
-        let named = actions(&args);
-        named.is_empty() || named.iter().any(|a| !["test-without-building", "clean"].contains(a))
-    };
+    let named = actions(&args);
+    let builds = named.is_empty() || named.iter().any(|a| !["test-without-building", "clean"].contains(a));
     let scheme = args.iter().position(|a| a == "-scheme").and_then(|p| args.get(p + 1)).cloned();
     Ok(Invocation { args, dropped, action, builds, scheme })
 }
 
 fn action_of(args: &[String]) -> Action {
-    if args.iter().any(|a| INFO_FLAGS.contains(&a.as_str())) {
-        return Action::Info;
-    }
     let found = actions(args);
     if found.contains(&"archive") {
         Action::Archive
@@ -151,7 +108,7 @@ fn action_of(args: &[String]) -> Action {
 }
 
 /// The actions named on the command line, skipping words that are an option's value.
-fn actions(args: &[String]) -> Vec<&str> {
+pub(crate) fn actions(args: &[String]) -> Vec<&str> {
     let mut found = Vec::new();
     for (i, a) in args.iter().enumerate() {
         let after_value_flag = i > 0 && args[i - 1].starts_with('-') && !BOOL_FLAGS.contains(&args[i - 1].as_str());
@@ -177,9 +134,7 @@ pub fn injected(action: Action, out: &Outputs, cas_path: &str, cache_limit: &str
     if action == Action::Archive {
         v.extend(["-archivePath".to_string(), out.archive.to_string()]);
     }
-    if action != Action::Info {
-        v.extend(["-resultBundlePath".to_string(), out.result_bundle.to_string()]);
-    }
+    v.extend(["-resultBundlePath".to_string(), out.result_bundle.to_string()]);
     v.extend([
         "COMPILATION_CACHE_ENABLE_CACHING=YES".to_string(),
         format!("COMPILATION_CACHE_CAS_PATH={cas_path}"),
@@ -225,18 +180,13 @@ mod tests {
 
     // A1.1
     #[test]
-    fn rejects_anything_but_xcodebuild_and_commands_that_do_not_build() {
+    fn rejects_anything_but_xcodebuild_and_cargo() {
         assert_eq!(parse(&[]), Err(ArgError::Usage));
         for first in ["xcrun", "/usr/bin/xcodebuild", "cargo", "swift"] {
             assert_eq!(parse(&v(&[first, "build"])), Err(ArgError::NotXcodebuild(first.into())));
         }
         assert!(ArgError::NotXcodebuild("xcrun".into()).message().contains("agb xcodebuild"));
         assert!(ArgError::NotXcodebuild("swift".into()).message().contains("only xcodebuild and cargo"));
-        assert!(matches!(request(&v(&["cargo", "build"])), Ok(Request::Cargo(_))));
-        assert!(matches!(request(&v(&["xcodebuild", "build"])), Ok(Request::Xcodebuild(_))));
-        assert!(request(&v(&["cargo", "fmt"])).is_err_and(|m| m.contains("agb only builds")));
-        assert_eq!(parse(&v(&["xcodebuild", "-exportArchive", "-archivePath", "a"])), Err(ArgError::Unsupported("-exportArchive".into())));
-        assert!(parse(&v(&["xcodebuild"])).is_ok(), "bare xcodebuild is passed through");
     }
 
     // A1.2
@@ -287,8 +237,6 @@ mod tests {
         let archive = injected(Action::Archive, &out, "/c/cas", "40G");
         assert_eq!(&archive[2..4], &v(&["-archivePath", "/w/.agents/agent-build/output/App.xcarchive"])[..]);
         assert_eq!(archive.len(), build.len() + 2);
-        let info = injected(Action::Info, &out, "/c/cas", "40G");
-        assert!(!info.contains(&"-resultBundlePath".to_string()) && info.len() == build.len() - 2, "{info:?}");
     }
 
     // A7.7
@@ -300,23 +248,12 @@ mod tests {
         assert_eq!(action(&["xcodebuild", "-scheme", "test", "build"]), Action::Build);
         assert_eq!(action(&["xcodebuild", "-quiet", "archive", "-scheme", "App"]), Action::Archive);
         assert_eq!(action(&["xcodebuild", "clean", "test-without-building"]), Action::Test);
-        assert_eq!(action(&["xcodebuild", "-showBuildSettings", "-scheme", "App"]), Action::Info);
-        assert_eq!(action(&["xcodebuild", "-list"]), Action::Info);
         let builds = |s: &[&str]| parse(&v(s)).unwrap().builds;
         assert!(builds(&["xcodebuild", "-scheme", "App"]) && builds(&["xcodebuild", "build-for-testing"]));
         assert!(builds(&["xcodebuild", "clean", "build"]) && builds(&["xcodebuild", "archive"]));
         assert!(!builds(&["xcodebuild", "test-without-building", "-xctestrun", "x"]) && !builds(&["xcodebuild", "clean"]));
-        assert!(!builds(&["xcodebuild", "-list"]));
         assert_eq!(archive_name(Some("My App")), "My-App.xcarchive");
         assert_eq!(archive_name(None), "archive.xcarchive");
-    }
-
-    // A1.6
-    #[test]
-    fn resolving_packages_is_an_information_command() {
-        let action = |s: &[&str]| parse(&v(s)).unwrap().action;
-        assert_eq!(action(&["xcodebuild", "-resolvePackageDependencies"]), Action::Info);
-        assert_eq!(action(&["xcodebuild", "-resolvePackageDependencies", "-workspace", "W.xcworkspace", "-scheme", "App"]), Action::Info);
     }
 
     // A1.8
