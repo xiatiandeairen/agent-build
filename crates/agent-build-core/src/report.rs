@@ -1,5 +1,6 @@
 //! The lines agb prints itself and the exit code.
-//! Every line starts with `agb:` so agents can find them in a long build log.
+//! Every message starts with `agb:` so agents can find them in a long build log. One runs over
+//! more lines: the missing ignored inputs, given as lines to paste into the project file.
 use crate::args::Action;
 use crate::xcresult::{CacheStats, Severity};
 
@@ -45,7 +46,9 @@ pub fn p4_line(targets: Option<&[String]>) -> Option<String> {
         [] => "some Swift targets".to_string(),
         t => t.join(", "),
     };
-    Some(format!("{PREFIX} precondition P4 not met: {names} (explicit modules off) — their Swift compiles are not cached"))
+    Some(format!(
+        "{PREFIX} uncached Swift: {names} (explicit modules off) — set SWIFT_ENABLE_EXPLICIT_MODULES=YES on these targets so their Swift compiles are cached"
+    ))
 }
 
 /// An error or warning as compilers print it, so editors and agents can jump to it.
@@ -87,18 +90,19 @@ pub fn started_line(slot: &str, log: &str) -> String {
 pub fn p5_line(files: &[String]) -> Option<String> {
     (!files.is_empty()).then(|| {
         format!(
-            "{PREFIX} precondition P5 not met: the build rewrote tracked files: {} — they are restored on the next run",
+            "{PREFIX} rewritten by the build: {} — the next run restores them and rebuilds what depends on them; have the generator write into the build directory, or only when the content changes",
             files.join(", ")
         )
     })
 }
 
-/// Git-ignored files a failed build looked for: sync does not carry them unless the project declares them.
+/// Files a failed build looked for that the worktree has and the slot does not, given as the lines
+/// to append to the project file, ready to paste.
 pub fn p8_line(files: &[String]) -> Option<String> {
     (!files.is_empty()).then(|| {
+        let items: String = files.iter().map(|f| format!("\n  - {f}")).collect();
         format!(
-            "{PREFIX} precondition P8 not met: the build needs git-ignored files, which are not in the slot: {} — list them under ignored_inputs in {}",
-            files.join(", "),
+            "{PREFIX} the build needs files that are in the worktree but not in the slot; git-ignored files reach the slot only when listed. Append this to {} and run again:\nignored_inputs:{items}",
             crate::project::FILE
         )
     })
@@ -213,10 +217,27 @@ mod tests {
         let c = CacheStats { hits: 0, misses: 49, misses_by_target: by };
         assert_eq!(top_misses_line(&c).as_deref(), Some("agb: top misses: T0 10, T1 9, T2 8, T3 7, T4 6"));
         assert_eq!(top_misses_line(&CacheStats::default()), None);
-        assert!(p4_line(Some(&["App".into()])).is_some_and(|l| l.contains("P4 not met: App")));
-        assert!(p4_line(Some(&[])).is_some_and(|l| l.contains("P4 not met: some Swift targets")));
+        let p4 = p4_line(Some(&["App".into()])).unwrap_or_default();
+        assert!(p4.starts_with("agb: uncached Swift: App (") && p4.contains("SWIFT_ENABLE_EXPLICIT_MODULES=YES"), "{p4}");
+        assert!(p4_line(Some(&[])).is_some_and(|l| l.contains("uncached Swift: some Swift targets")));
         assert_eq!(p4_line(None), None);
-        assert!(p5_line(&["App/Gen.swift".into()]).is_some_and(|l| l.contains("P5 not met") && l.contains("App/Gen.swift")));
+        assert!(p5_line(&["App/Gen.swift".into()]).is_some_and(|l| l.starts_with("agb: rewritten by the build: App/Gen.swift — ")));
+    }
+
+    // A11.2
+    #[test]
+    fn names_missing_inputs_as_lines_ready_to_append_to_the_project_file() {
+        assert_eq!(p8_line(&[]), None);
+        let line = p8_line(&["External/SDK/Core.xcframework".into(), "Gen Dir/a.h".into()]).unwrap_or_default();
+        let (head, list) = line.split_once('\n').unwrap_or_default();
+        assert!(head.starts_with("agb: the build needs files"), "{head}");
+        assert!(head.ends_with(&format!("Append this to {} and run again:", crate::project::FILE)), "{head}");
+        assert_eq!(list, "ignored_inputs:\n  - External/SDK/Core.xcframework\n  - Gen Dir/a.h");
+        let read_back = crate::project::parse(list).unwrap_or_default();
+        assert_eq!(read_back, ["External/SDK/Core.xcframework", "Gen Dir/a.h"]);
+        // Appended to a file that already lists some: the second `ignored_inputs:` continues the list.
+        let both = crate::project::parse(&format!("ignored_inputs:\n  - gen\n{list}\n")).unwrap_or_default();
+        assert_eq!(both, ["gen", "External/SDK/Core.xcframework", "Gen Dir/a.h"]);
     }
 
     // A7.7

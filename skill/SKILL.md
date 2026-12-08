@@ -43,7 +43,8 @@ xcodebuild、cargo 的完整输出写进日志，终端只有 agb 整理过的�
 | `agb: building in slot ...; xcodebuild's full output: <日志>`（cargo 是 `cargo's full output`） | 开始编译 | 想看进度就 `tail -f` 这个日志 |
 | `agb: rebuilt: <包>, ...` | cargo：这次重编了本项目哪些包 | 时间花在这些包上；同一提交在别的 worktree 编过时应当没有这行 |
 | `agb: phases resolve=… graph=… plan=… execute=…` | xcodebuild：各阶段耗时 | 要提速时按 [speed.md](speed.md) 解读 |
-| `agb: precondition P4/P5/P8 not met: ...` | 工程不满足某条前提，后面点名 target 或文件 | P8 会让编译失败，按行内提示在仓库根的 `.agents/agent-build/config.yaml` 的 `ignored_inputs` 里声明（这个文件提交进仓库）；P4、P5 只是变慢，按 [speed.md](speed.md) 处理 |
+| `agb: the build needs files that are in the worktree but not in the slot; ...`，下面跟 `ignored_inputs:` 和 `  - <路径>` 几行 | 编译要的被 git 忽略的文件没声明，槽里没有，所以编译失败 | 把这几行原样追加到仓库根的 `.agents/agent-build/config.yaml`（这个文件提交进仓库），再跑一次 |
+| `agb: uncached Swift: ...`、`agb: rewritten by the build: ...` | 工程设置让编译变慢，后面点名 target 或文件，并说该怎么改 | 照行内说的改，细节按 [speed.md](speed.md) 处理 |
 | `agb: top misses: <target> <次数>, ...` | xcodebuild：缓存未命中最多的 target | 首次编译或改了这些 target 时属正常；切回编过的提交仍很多时，按 [speed.md](speed.md) 查 |
 | `agb: ignored -derivedDataPath ...`、`agb: ignored --target-dir ...` 等 | 输出位置参数被丢掉 | 无需处理 |
 | `agb: -workspace <路径> is in the worktree; building the slot's copy ...`（cargo 是 `--manifest-path`） | worktree 里的绝对路径改指向槽里的同一份 | 无需处理 |

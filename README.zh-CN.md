@@ -68,7 +68,7 @@ agb 只管编译在哪里跑、怎么跑，不管整台机器同时跑几个编�
 
 - **直接替换。** 参数和 `xcodebuild`、`cargo` 完全一样，前面加 `agb`。标准工程不用任何配置。
 - **精确同步。** 每次把 worktree 的确切状态（含未提交的改动）同步进槽，只重写内容变了的文件，没变的文件保留时间戳，不会被重新编译。
-- **以正确为前提。** 只有影响结果的输入全都一样时才复用。工程不满足某条[设定前提](#设定前提)时，agb 不替它兜底，而是指出是哪一条。
+- **以正确为前提。** 只有影响结果的输入全都一样时才复用。工程不满足某条[设定前提](#设定前提)时，agb 不替它兜底，而是直接说该改什么。
 - **短、agent 读得懂的报告。** 指向你 worktree 的编译器格式错误、`agb: test failed:` 行，以及一行 `agb: ok` / `agb: failed` 汇总。
 - **产物留在 worktree 里。** 产物、result bundle、archive 和日志都在该 worktree 的 `.agents/agent-build/output/`，别的 worktree 编译不会碰它。
 - **Xcode 和 Rust 都支持。** `agb cargo` 让 Cargo 项目用上同样的槽、同步、锁和输出。
@@ -137,7 +137,7 @@ agb: failed slot=app-c1147f35 sync=0.0s build=1.8s cache hit=0 miss=4 errors=1 w
 ```
 
 - 错误按编译器的格式打印，带 worktree 路径，编辑器和 agent 能直接跳过去。警告只计数，完整列表在 result bundle 和日志里。
-- 失败的测试打印成 `agb: test failed: <测试>: <信息>`。没满足设定前提的 target 打印成 `agb: precondition P4 not met: …`。
+- 失败的测试打印成 `agb: test failed: <测试>: <信息>`。工程没满足某条[设定前提](#设定前提)时，agb 直接说该改什么，例如 `agb: uncached Swift: App (explicit modules off) — set SWIFT_ENABLE_EXPLICIT_MODULES=YES on these targets …`。
 - 编译成功但 Xcode 记了错误的（通常是构建脚本打印了 `error:` 却以 0 退出），打印成 `agb: error that did not fail the build: …`，不计入 `errors=`。
 - 编译失败又没留下 result bundle 时（比如工程读不了），改为打印原始输出的最后 30 行。
 - 任何 `xcodebuild`、`cargo` 命令前都可以加 `agb`。不在槽里编的调用（`-list`、`-showBuildSettings`、`-version`、`-exportArchive`、`-create-xcframework`、`-resolvePackageDependencies`、只有 `clean` 的，以及 cargo 的 `fmt`、`add`、`update`、`clippy --fix`、`clean` 等）先打一行 `agb: not a slot build; running as is: …`，然后和不加 agb 一样执行：在当前目录，参数、环境、输出、退出码都是工具自己的。
@@ -197,7 +197,7 @@ agb: ok slot=crate-b481e086 sync=0.1s build=1.3s units fresh=0 rebuilt=4 errors=
 | P5 | 构建脚本不改写被 git 跟踪的文件 | 结果正确但更慢；报告被改写的文件 |
 | P6 | 宏插件这类构建工具编出来的结果可复现 | 结果正确但更慢；见下方自检 |
 | P7 | 缓存只在单机内共享 | — |
-| P8 | 从干净的检出、在任意目录下直接运行 `xcodebuild` 就能编过；编译需要的被 git 忽略的文件在 `.agents/agent-build/config.yaml` 里声明 | 编译失败；错误里带着缺失文件的路径时，agb 指出是哪个被忽略的文件、该怎么声明 |
+| P8 | 从干净的检出、在任意目录下直接运行 `xcodebuild` 就能编过；编译需要的被 git 忽略的文件在 `.agents/agent-build/config.yaml` 里声明 | 编译失败；错误里带着缺失文件的路径时，agb 给出可直接追加进这个文件的 `ignored_inputs` 片段 |
 
 P6 自检：只删掉槽里 DerivedData 中编好的宏插件，再编一次。命中数下降，说明插件二进制不可复现。
 
@@ -263,7 +263,7 @@ agb 只在本机运行，不发送遥测，自己不发起任何网络连接；�
 <details>
 <summary><b>结果和干净编译一样吗？</b></summary>
 
-这是设计目标：只有影响结果的输入全都一样时才复用。只要工程满足[设定前提](#设定前提)就成立；某条不满足时，agb 会报告是哪一条，而不是去猜。
+这是设计目标：只有影响结果的输入全都一样时才复用。只要工程满足[设定前提](#设定前提)就成立；某条不满足时，agb 会直接说该改什么，而不是去猜。
 </details>
 
 <details>
