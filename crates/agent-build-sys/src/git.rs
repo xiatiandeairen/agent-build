@@ -42,6 +42,12 @@ fn git(at: At, args: &[&str], stdin: Option<&[u8]>) -> io::Result<Vec<u8>> {
     let dir = match at {
         At::Caller(dir) => dir,
         At::Slot(dir) | At::Outside(dir) => {
+            // After SIGTERM no git starts in the slot: the one running stops with the signal and
+            // cleans up after itself, and a new one would not have had it (aq kills the group 10 s
+            // after the SIGTERM, which leaves that git's lock files behind).
+            if let Some(sig) = crate::signals::pending() {
+                return Err(io::Error::other(format!("stopped by signal {sig}")));
+            }
             for var in local_env_vars() {
                 cmd.env_remove(var);
             }
@@ -98,9 +104,10 @@ pub fn head(dir: &Path) -> io::Result<String> {
     text(At::Caller(dir), &["rev-parse", "--verify", "HEAD"])
 }
 
-/// The slot's HEAD, read from `<slot>/.git` only: fails when the slot is missing, half made or broken.
+/// The slot's HEAD, read from `<slot>/.git` only: fails when the slot is missing, half made or broken,
+/// or when HEAD names a commit the slot does not have (its objects were lost).
 pub fn slot_head(slot: &Path) -> io::Result<String> {
-    text(At::Slot(slot), &["rev-parse", "--verify", "HEAD"])
+    text(At::Slot(slot), &["rev-parse", "--verify", "HEAD^{commit}"])
 }
 
 const STATUS: [&str; 6] = ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all", "--no-renames"];

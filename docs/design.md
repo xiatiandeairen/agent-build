@@ -168,7 +168,7 @@ $XDG_CACHE_HOME/agent-build/               全部可删，删了只会变慢
         ├── ignored_inputs                 上次同步的被忽略路径列表，用来删掉不再声明的路径
         ├── synced_for                     上次同步完成时是为谁同步的（worktree 路径和它 `.git` 的 inode）；不同就清被忽略文件（S2）；同步进行中不存在
         ├── out/<worktree 路径哈希前 8 位>    软链，指向那个 worktree 的 output/Products；产物里指向槽的 rpath 改指这里（D10、S7）；worktree 删掉后悬空，无害，随槽删
-        ├── source/                        git 克隆：槽里的代码；建到一半中断的，下次运行开头删掉重建
+        ├── source/                        git 克隆：槽里的代码；建到一半中断的下次运行开头删掉重建，同步不了的删掉重建一次
         ├── DerivedData/                   xcodebuild 靠它增量编译，含 SourcePackages；由 Xcode 自己管理；用 xcodebuild 编过才有
         ├── CompilationCache/              这个项目的编译缓存；编完超过 cache_limit 就整个删掉；用 xcodebuild 编过才有
         └── target/                        cargo 的 target 目录，靠它增量编译；不设上限（同 DerivedData）；用 cargo 编过才有
@@ -209,7 +209,8 @@ build 和 test 走同一条流程，共 6 步；每步对应下面一个机制�
 - **并发**：槽用 flock 锁，同一时刻一个编译；后到的等锁，并输出在等哪个 worktree。谁先跑、机器同时跑几个由 aq 决定。
 - **比过的候选**：每个 worktree 一个槽（槽数随 worktree 增长）；固定多槽加选槽规则；弹性槽加整机上限和队列。本机 30 天同项目编译请求零重叠，多槽几乎用不上，排队 aq 已经会做；按优先级 2（克制、复用现有的）选一个槽。
 - **CI**：和本机完全一样，每个项目一个槽，不加参数。runner 配成同一项目不并发即可；并发时在槽锁上排队，结果仍正确。
-- **出错与恢复**：锁是 flock，文件描述符交给 xcodebuild 继承。agent-build 即使被 kill -9，残留的 xcodebuild 及它启动的工具仍持有锁，全部退出后内核才释放，所以不会出现两个编译同时写一个槽，也不需要判断失效锁或 pid 复用。
+- **出错与恢复**：锁是 flock，文件描述符交给 agent-build 启动的每个进程继承（同步时的 git 和 xcodebuild）。agent-build 即使被 kill -9，残留的 git、xcodebuild 及它们启动的工具仍持有锁，全部退出后内核才释放，所以不会出现两个编译同时写一个槽，也不需要判断失效锁或 pid 复用。
+- **槽里的 git 被打断**：持锁就说明没有别的进程在槽里干活，所以 git 被硬杀后留在槽 `.git` 下的 `*.lock` 都是残留，同步开头删掉（GitLab Runner 每次 fetch 前做同样的事，见其 `shells/abstract.go`）。收到 SIGTERM 后不再在槽里启动 git：aq 超时先发 SIGTERM、10 秒后对进程组发 SIGKILL，之后才启动的 git 没收到 SIGTERM，会被 SIGKILL 杀在半路。删锁修不好的损坏（index 坏了、对象丢了、槽里有只读目录）让同步失败时，删掉 `source/` 重新克隆、再同步一次，代价是这次冷编译；失败在 worktree 一侧时第二次同样失败，白付一次冷编译。
 - **反例**：同项目 worktree A、B 轮流编译，每次切换多做 A、B 之间差异的工作，G1 不严格成立。结果仍正确，只是慢；这是"一个项目一个槽"的代价。
 
 ### S2 同步（G1、G5）

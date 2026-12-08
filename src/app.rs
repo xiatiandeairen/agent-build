@@ -52,6 +52,9 @@ pub fn run(argv: &[String]) -> Outcome {
     };
     let started = Instant::now();
     if let Err(e) = sync_slot(&ctx) {
+        if let Some(sig) = signals::pending() {
+            return Outcome::Signaled(sig); // the sync stopped because of the signal
+        }
         eprintln!("agb: sync failed, nothing was built: {e}");
         return Outcome::SyncFailed;
     }
@@ -86,6 +89,9 @@ fn as_is(tool: Tool, args: &[String]) -> Outcome {
 
 /// Step 4. Who the slot was synced for is removed before anything changes and written back only
 /// after the sync completes, so a sync cut short makes the next run clear the slot, whoever runs it.
+/// A slot that still cannot be synced is made again once: the slot is a cache (design.md), so damage
+/// sync does not repair itself (a corrupt index, a read-only directory, ...) costs one cold build
+/// instead of failing every run. A failure on the worktree's side fails the second time too.
 fn sync_slot(ctx: &Context) -> io::Result<()> {
     let git_inode = fs::symlink_metadata(ctx.worktree.join(".git"))?.ino();
     let me = switch::identity(&ctx.worktree.to_string_lossy(), git_inode);
@@ -94,7 +100,15 @@ fn sync_slot(ctx: &Context) -> io::Result<()> {
     if clear {
         sync::remove(&ctx.paths.synced_for)?;
     }
-    sync::sync(&ctx.worktree, &ctx.paths.source, clear.then_some(ctx.ignored_inputs.as_slice()))?;
+    let declared = clear.then_some(ctx.ignored_inputs.as_slice());
+    if let Err(e) = sync::sync(&ctx.worktree, &ctx.paths.source, declared) {
+        if signals::pending().is_some() {
+            return Err(e);
+        }
+        eprintln!("{}", report::slot_remade_line(&e.to_string()));
+        sync::remove(&ctx.paths.source)?;
+        sync::sync(&ctx.worktree, &ctx.paths.source, declared)?;
+    }
     ignored::sync(&ctx.worktree, &ctx.paths.source, &ctx.ignored_inputs, &ctx.paths.ignored_record)?;
     fs::write(&ctx.paths.synced_for, me)
 }

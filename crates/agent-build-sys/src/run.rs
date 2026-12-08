@@ -37,17 +37,16 @@ fn pump(reader: impl Read + Send + 'static, stream: Stream, tx: mpsc::Sender<(St
     })
 }
 
-/// The slot lock is handed down so it stays held while xcodebuild or anything it started runs.
+/// Runs under the slot lock (`_lock`), which the build and anything it starts inherit (lock.rs).
 /// `env` is added to (and overrides) agb's own environment.
 pub fn run(
     program: &str,
     args: &[String],
     env: &[(String, String)],
     cwd: &Path,
-    lock: &SlotLock,
+    _lock: &SlotLock,
     mut on_line: impl FnMut(Stream, &str),
 ) -> io::Result<Ended> {
-    lock.hand_down()?;
     let mut child = Command::new(program)
         .args(args)
         .envs(env.iter().map(|(k, v)| (k, v)))
