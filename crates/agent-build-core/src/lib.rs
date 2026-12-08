@@ -12,4 +12,5 @@ pub mod project;
 pub mod report;
 pub mod slot;
 pub mod status;
+pub mod switch;
 pub mod xcresult;

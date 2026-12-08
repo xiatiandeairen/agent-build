@@ -275,7 +275,7 @@ Yes. Builds of the same project take turns in its slot; different projects build
 <details>
 <summary><b>My build needs a generated file that git ignores. Why does it fail in the slot?</b></summary>
 
-The slot gets the worktree's files, uncommitted changes included, except the ones git ignores. List the ignored inputs in `.agents/agent-build/config.yaml` (see [Configuration](#configuration)); when the error mentions the missing file's path, agb tells you which one it is.
+The slot gets the worktree's files, uncommitted changes included, except the ones git ignores. List the ignored inputs in `.agents/agent-build/config.yaml` (see [Configuration](#configuration)); when the error mentions the missing file's path, agb tells you which one it is. Ignored files a build makes in the slot (generated code, a virtualenv) stay while the same worktree builds again, and are cleared when another worktree builds, so one worktree never picks up another's generated files; the first build after a switch regenerates them.
 </details>
 
 <details>

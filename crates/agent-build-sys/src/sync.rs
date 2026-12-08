@@ -9,14 +9,16 @@
 //! commit the worktree has checked out). A build script that reads the branch or the index sees
 //! the slot's state, not the worktree's (precondition P5).
 use crate::git;
+use agent_build_core::switch::{self, Fate};
 use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 
-/// Returns how many files were written.
-pub fn sync(worktree: &Path, slot: &Path) -> io::Result<usize> {
+/// Returns how many files were written. With `clear`, the slot has changed hands: git-ignored files
+/// not among these declared paths are removed, in each submodule too (`switch`).
+pub fn sync(worktree: &Path, slot: &Path, clear: Option<&[String]>) -> io::Result<usize> {
     // A fresh clone has HEAD at the right commit but an empty index, so it always needs a checkout.
     let fresh = !slot.join(".git").exists();
     if fresh {
@@ -31,10 +33,34 @@ pub fn sync(worktree: &Path, slot: &Path) -> io::Result<usize> {
         git::checkout(slot, &want)?;
     }
     let mut written = overlay(worktree, slot)?;
+    if let Some(declared) = clear {
+        for path in git::ignored(slot)? {
+            prune(slot, &path, declared)?;
+        }
+    }
     for path in git::gitlinks(worktree)? {
-        written += submodule(&worktree.join(&path), &slot.join(&path))?;
+        let declared = clear.map(|d| switch::under(d, &path));
+        written += submodule(&worktree.join(&path), &slot.join(&path), declared.as_deref())?;
     }
     Ok(written)
+}
+
+/// Removes the ignored `path` unless it is declared or holds a declared path. A repository of its
+/// own inside a directory being sorted is left alone, as git leaves it (N14).
+fn prune(slot: &Path, path: &str, declared: &[String]) -> io::Result<()> {
+    let full = slot.join(path);
+    match switch::fate(path, declared) {
+        Fate::Keep => Ok(()),
+        Fate::Remove if full.join(".git").exists() => Ok(()),
+        Fate::Remove => remove(&full),
+        Fate::Descend if !full.is_dir() => remove(&full),
+        Fate::Descend => {
+            for entry in fs::read_dir(&full)? {
+                prune(slot, &format!("{path}/{}", entry?.file_name().to_string_lossy()), declared)?;
+            }
+            Ok(())
+        }
+    }
 }
 
 /// Uncommitted state: undo the slot's own changes the worktree does not have, then copy the worktree's.
@@ -67,12 +93,12 @@ fn overlay(worktree: &Path, slot: &Path) -> io::Result<usize> {
 }
 
 /// An initialised submodule is mirrored recursively; an uninitialised one stays empty in the slot.
-fn submodule(src: &Path, dst: &Path) -> io::Result<usize> {
+fn submodule(src: &Path, dst: &Path, clear: Option<&[String]>) -> io::Result<usize> {
     if git::is_own_checkout(src) {
         if !git::is_own_checkout(dst) {
             let _ = fs::remove_dir_all(dst); // an empty gitlink directory, or a stale non-checkout
         }
-        return sync(src, dst);
+        return sync(src, dst, clear);
     }
     if dst.join(".git").exists() {
         fs::remove_dir_all(dst)?;
@@ -81,7 +107,7 @@ fn submodule(src: &Path, dst: &Path) -> io::Result<usize> {
     Ok(0)
 }
 
-pub(crate) fn remove(path: &Path) -> io::Result<()> {
+pub fn remove(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_dir() => fs::remove_dir_all(path),
         Ok(_) => fs::remove_file(path),
