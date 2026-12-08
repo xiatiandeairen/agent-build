@@ -45,7 +45,7 @@
 | P5 | 编译流程里的脚本和代码生成器不改写被 git 跟踪的文件；生成物放构建目录，必须放仓库里的内容没变时不重写 | 同上 |
 | P6 | 编译结果只取决于源码和工具链；宏插件这类构建工具编出来的结果可复现 | 照常正确编译，复用变少；不自动检测，见 G6 |
 | P7 | 缓存只在单机内共享 | — |
-| P8 | 从干净的 git 检出、在任意目录下直接运行 xcodebuild 就能编过（不写死 worktree 的绝对路径，不往构建目录之外写东西）；编译需要的东西由工程自己在 SwiftPM 解析或构建步骤里准备；依赖被 git 忽略的本地文件（生成代码、`Pods/`、编好的 xcframework）时，在仓库根目录的 `.agents/agent-build/config.yaml` 里声明（未提交、未忽略的改动会照常同步） | 没声明的被忽略文件不在槽里，编译失败；错误里带着它的路径时，agb 点名它是哪个被忽略的文件、该怎么声明（只报符号名、不报路径的错误无从点名） |
+| P8 | 从干净的 git 检出、在任意目录下直接运行 xcodebuild 就能编过（不写死 worktree 的绝对路径，不往构建目录之外写东西）；编译需要的东西由工程自己在 SwiftPM 解析或构建步骤里准备；依赖被 git 忽略的本地文件（生成代码、`Pods/`、编好的 xcframework）时，在仓库根目录的 `.agents/agent-build/config.yaml` 里声明（未提交、未忽略的改动会照常同步） | 没声明的被忽略文件不在槽里（换 worktree 时清掉上一个 worktree 留下的，见 S2），编译失败；错误里带着它的路径时，agb 点名它是哪个被忽略的文件、该怎么声明（只报符号名、不报路径的错误无从点名） |
 
 ### 核心例子
 
@@ -161,6 +161,7 @@ $XDG_CACHE_HOME/agent-build/               全部可删，删了只会变慢
         ├── lock                           flock 锁文件：agent-build 持有，并交给 xcodebuild 继承；最后一个持有进程退出时由内核释放
         ├── owner                          最近的持有者（pid、worktree），等待者据此输出在等谁；每次加锁时覆盖
         ├── ignored_inputs                 上次同步的被忽略路径列表，用来删掉不再声明的路径
+        ├── synced_for                     上次同步完成时是为谁同步的（worktree 路径和它 `.git` 的 inode）；不同就清被忽略文件（S2）；同步进行中不存在
         ├── out/<worktree 路径哈希前 8 位>    软链，指向那个 worktree 的 output/Products；产物里指向槽的 rpath 改指这里（D10、S7）；worktree 删掉后悬空，无害，随槽删
         ├── source/                        git 克隆：槽里的代码；建到一半中断的，下次运行开头删掉重建
         ├── DerivedData/                   xcodebuild 靠它增量编译，含 SourcePackages；由 Xcode 自己管理；用 xcodebuild 编过才有
@@ -209,6 +210,12 @@ build 和 test 走同一条流程，共 6 步；每步对应下面一个机制�
 ### S2 同步（G1、G5）
 
 - **选择**：新槽从本机仓库克隆，不联网 → 缺提交时从调用方仓库 fetch → 强制切到该提交 → 清掉多余文件 → 未提交改动按内容、可执行位、符号链接比较，只写不同的文件 → 子模块按调用方 worktree 的状态递归镜像（没初始化的就不初始化，不联网）→ 项目声明的被忽略路径镜像进槽（D9）：大小、修改时间、权限都和槽里一致就跳过、不读内容，否则按内容比较，写入时带上 worktree 的修改时间。这是 rsync 默认的 quick check（[rsync 手册](https://download.samba.org/pub/rsync/rsync.1) `--checksum` 一节）。编译改写过的槽内文件修改时间会变，下次仍会比较、恢复。盲区：内容变了但大小和修改时间都没变（例如用 `touch -r` 刻意还原时间），这种改动会被漏掉，和 rsync 相同。
+- **换 worktree 时清被忽略文件**：槽这次要同步的 worktree 和上次同步完成的不是同一个（路径不同，或同一路径下是新的克隆：`.git` 的 inode 不同），就在槽和每个初始化了的子模块（含嵌套）里删掉被 git 忽略、又没声明的文件，再镜像声明过的。于是换 worktree 后槽的 `source/` = 这个 worktree 的干净检出 + 它声明的被忽略输入。同一个 worktree 连续编译不清：它自己编出来的被忽略文件（生成代码、venv、`build/`）保留，增量照常。
+  - 清单来自 `git ls-files --others --ignored --exclude-standard --directory`，整个被忽略的目录折叠成一行；声明的路径在这样的目录里时，逐层往下只删声明路径以外的。声明的路径和它里面的东西不删，交给 D9 的镜像按大小和修改时间核对，没变的不重写（几 GB 的 SDK 换 worktree 也不重拷）。
+  - 被忽略的独立嵌套仓库 git 不列出，不删（N14）；`source/` 以外的 `DerivedData/`、`CompilationCache/`、`target/` 不动。
+  - 中断：`synced_for` 在动槽之前删掉，整个同步（含 D9 镜像）完成后才写回；同步半途中断，下一次不管谁来都会清。没有记录的老槽第一次运行也清一次。
+  - 为什么：同步原来只清未跟踪文件（`git clean -ffd` 不带 `-x`），上一个 worktree 编出来的被忽略文件留在槽里，下一个 worktree 悄悄用上（matrx-ios：App scheme 的 pre-action 把 Rust 绑定生成到被忽略的 `core_ffi.swift` 和 `MXCoreFFI.xcframework`，另一个 worktree 编 `Modules-Package` 测试不跑这个 pre-action，用了槽里的旧绑定，报 15 个 `Cannot find type`）。比过：只在编译失败时报出来（大多是噪音，且编过了的错结果报不出来）、按 worktree 分别保存被忽略文件再恢复（机制太重，等实测切换代价大了再考虑）。
+  - 代价：换 worktree 后第一次编译要重新生成项目自己的生成物（matrx-ios 是 pre-action 重新出 Rust 产物、RCodeGen 重装 venv、各包的 `.swiftpm/` 重建），耗时未测；同一 worktree 连续编译不受影响。列被忽略文件的开销和一次 `git status` 同量级，只在换 worktree 时付。
 - **开销**：声明一个 10 万个文件、约 500MB 的目录，不改动时每次同步 0.5～0.8 秒；改之前每次都读两边内容比较，同机同目录要 25～30 秒（release 构建、文件已在系统缓存里，实测）。升级后第一次同步仍要全读一遍，并补上修改时间。
 - **比过的候选**：每次全量拷贝（会改所有文件的修改时间，增量失效）；git worktree（受调用方 worktree 删除影响）。
 - **出错与恢复**：同步失败（例如磁盘满）→ 退出码 125，不编译；下次同步先强制切换再清理，槽不会卡在半同步状态。
@@ -331,7 +338,7 @@ agent-build 只负责两件事：把 worktree 原样同步进固定路径的槽�
 
 | # | 归谁 | 条件 | 表现 | agent-build 做什么 |
 | --- | --- | --- | --- | --- |
-| N1 | agent-build | 同步漏了变化：内容变了的文件没重写，或槽里有 worktree 没有的文件 | 结果和从零编译不一致（G5 失败） | 这是我们的 bug，用例守住：任一提交和未提交状态同步后，槽里的被跟踪和未忽略文件与 worktree 逐字节相同 |
+| N1 | agent-build | 同步漏了变化：内容变了的文件没重写，或槽里有 worktree 没有的文件，包括上一个 worktree 留下、这个 worktree 没声明的被忽略文件 | 结果和从零编译不一致（G5 失败） | 这是我们的 bug，用例守住：任一提交和未提交状态同步后，槽里的被跟踪和未忽略文件与 worktree 逐字节相同；换 worktree 后，槽里的被忽略文件只有这个 worktree 声明的（S2） |
 | N2 | Xcode | 增量判断或缓存 key 出错 | 结果错或报了不该有的错 | 不重试、不清理；保留完整日志。用户可自己 `clean build` 或删槽 |
 | N3 | Xcode | Xcode 升级改了缓存行为（P2） | 命中率变化 | 不保证；升级后重新验证 |
 | N4 | 工程 | 依赖被 git 忽略的本地文件（P8） | 在槽里编不过 | 声明进 `.agents/agent-build/config.yaml`（D9）；没声明时编译失败，输出点名缺的被忽略文件 |

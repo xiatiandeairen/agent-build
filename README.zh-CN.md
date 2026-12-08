@@ -275,7 +275,7 @@ agb 只在本机运行，不发送遥测，自己不发起任何网络连接；�
 <details>
 <summary><b>我的编译需要一个被 git 忽略的生成文件，为什么在槽里会失败？</b></summary>
 
-槽里有 worktree 的文件（含未提交的改动），但没有被 git 忽略的文件。在 `.agents/agent-build/config.yaml` 里列出这些被忽略的输入（见[配置](#配置)）；错误里带着缺失文件的路径时，agb 会告诉你是哪一个。
+槽里有 worktree 的文件（含未提交的改动），但没有被 git 忽略的文件。在 `.agents/agent-build/config.yaml` 里列出这些被忽略的输入（见[配置](#配置)）；错误里带着缺失文件的路径时，agb 会告诉你是哪一个。编译在槽里生成的被忽略文件（生成代码、virtualenv）在同一个 worktree 再编时保留，换另一个 worktree 编时清掉，所以不会用上别的 worktree 生成的东西；换 worktree 后的第一次编译会重新生成它们。
 </details>
 
 <details>

@@ -4,9 +4,10 @@ use crate::{build, cargo};
 use agent_build_core::args::Request;
 use agent_build_core::config::{self, Config};
 use agent_build_core::report::{self, Outcome};
-use agent_build_core::{args, cargo as cargo_args, project, slot};
+use agent_build_core::{args, cargo as cargo_args, project, slot, switch};
 use agent_build_sys::lock::{LockError, SlotLock};
 use agent_build_sys::{git, ignored, signals, sync};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use std::{env, fs, io};
@@ -44,9 +45,7 @@ pub fn run(argv: &[String]) -> Outcome {
         }
     };
     let started = Instant::now();
-    let synced = sync::sync(&ctx.worktree, &ctx.paths.source)
-        .and_then(|_| ignored::sync(&ctx.worktree, &ctx.paths.source, &ctx.ignored_inputs, &ctx.paths.ignored_record));
-    if let Err(e) = synced {
+    if let Err(e) = sync_slot(&ctx) {
         eprintln!("agb: sync failed, nothing was built: {e}");
         return Outcome::SyncFailed;
     }
@@ -58,6 +57,21 @@ pub fn run(argv: &[String]) -> Outcome {
         Request::Xcodebuild(inv) => build::run(&ctx, inv, &lock, sync_secs),
         Request::Cargo(inv) => cargo::run(&ctx, inv, &lock, sync_secs),
     }
+}
+
+/// Step 4. Who the slot was synced for is removed before anything changes and written back only
+/// after the sync completes, so a sync cut short makes the next run clear the slot, whoever runs it.
+fn sync_slot(ctx: &Context) -> io::Result<()> {
+    let git_inode = fs::symlink_metadata(ctx.worktree.join(".git"))?.ino();
+    let me = switch::identity(&ctx.worktree.to_string_lossy(), git_inode);
+    let last = fs::read_to_string(&ctx.paths.synced_for).ok();
+    let clear = switch::switched(last.as_deref(), &me);
+    if clear {
+        sync::remove(&ctx.paths.synced_for)?;
+    }
+    sync::sync(&ctx.worktree, &ctx.paths.source, clear.then_some(ctx.ignored_inputs.as_slice()))?;
+    ignored::sync(&ctx.worktree, &ctx.paths.source, &ctx.ignored_inputs, &ctx.paths.ignored_record)?;
+    fs::write(&ctx.paths.synced_for, me)
 }
 
 fn usage(message: &str) -> Outcome {

@@ -73,6 +73,14 @@ pub fn checkout(slot: &Path, sha: &str) -> io::Result<()> {
     git(slot, &["clean", "-q", "-ffd"], None).map(drop)
 }
 
+/// Git-ignored files and directories of this checkout (not of its submodules), relative to it,
+/// without a trailing `/`. A directory whose whole content is ignored is one entry; an ignored
+/// repository of its own is not listed.
+pub fn ignored(dir: &Path) -> io::Result<Vec<String>> {
+    let out = git(dir, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], None)?;
+    Ok(String::from_utf8_lossy(&out).split('\0').filter(|p| !p.is_empty()).map(|p| p.trim_end_matches('/').to_string()).collect())
+}
+
 /// Put these tracked paths back to their HEAD content.
 pub fn restore(slot: &Path, paths: &[String]) -> io::Result<()> {
     if paths.is_empty() {

@@ -44,6 +44,8 @@ pub struct SlotPaths {
     pub owner: PathBuf,
     /// The ignored inputs the last run mirrored, so paths no longer declared are removed.
     pub ignored_record: PathBuf,
+    /// Who the slot was last synced for (`switch::identity`); absent while a sync is under way.
+    pub synced_for: PathBuf,
 }
 
 pub fn slot_paths(cache_dir: &Path, name: &str) -> SlotPaths {
@@ -56,6 +58,7 @@ pub fn slot_paths(cache_dir: &Path, name: &str) -> SlotPaths {
         lock: root.join("lock"),
         owner: root.join("owner"),
         ignored_record: root.join("ignored_inputs"),
+        synced_for: root.join("synced_for"),
         root,
     }
 }
