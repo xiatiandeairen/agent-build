@@ -140,7 +140,7 @@ agb: failed slot=app-c1147f35 sync=0.0s build=1.8s cache hit=0 miss=4 errors=1 w
 - Failed tests appear as `agb: test failed: <test>: <message>`. A target that misses a precondition appears as `agb: precondition P4 not met: …`.
 - Errors Xcode recorded in a build that still succeeded (typically a build script that printed `error:` and exited 0) appear as `agb: error that did not fail the build: …` and are not counted in `errors=`.
 - When a failed build leaves no result bundle (for example, the project cannot be read), the last 30 lines of the raw output are printed instead.
-- Information commands such as `-showBuildSettings`, `-list` and `-resolvePackageDependencies` show xcodebuild's output as is.
+- Any `xcodebuild` or `cargo` command can take `agb` in front. Calls that do not build in the slot (`-list`, `-showBuildSettings`, `-version`, `-exportArchive`, `-create-xcframework`, `-resolvePackageDependencies`, a lone `clean`, and cargo's `fmt`, `add`, `update`, `clippy --fix`, `clean` and the like) print one line, `agb: not a slot build; running as is: …`, then run exactly as without agb: in the current directory, with your arguments, environment, output and exit code.
 
 ### Where outputs go
 
@@ -156,7 +156,7 @@ agb owns the output locations:
 | Code | Meaning | Next step |
 | --- | --- | --- |
 | xcodebuild's or cargo's own (0, 65, …) | The build ran; this is its result | Read the errors above the summary, or the log |
-| 64 | Usage error (what xcodebuild itself exits with for bad arguments) | Fix the call; for cargo, run commands agb refuses directly |
+| 64 | Usage error (what xcodebuild itself exits with for bad arguments) | Fix the call |
 | 125 | Syncing the slot failed; nothing was built | Read the message; usually a git or disk problem in the worktree |
 | 128 + signal | The build was killed | Run it again |
 
@@ -177,7 +177,7 @@ agb: ok slot=crate-b481e086 sync=0.1s build=1.3s units fresh=0 rebuilt=4 errors=
 ```
 
 - Cargo runs in the slot with the slot's `target/`, so Cargo's own incremental build carries over from one worktree to the next.
-- Accepted: `build`, `check`, `test`, `bench`, `run`, `doc`, `clippy`, `rustc`, `clean`. Commands that change files (`fmt`, `fix`, `add`, `update`), install, publish or only query are refused with exit code 64; run cargo directly for those.
+- Built in the slot: `build`, `check`, `test`, `bench`, `run`, `doc`, `clippy`, `rustc`. Everything else (`fmt`, `fix`, `clippy --fix`, `add`, `update`, `clean`, install, publish, queries) runs as is in the worktree, so `fmt` edits the worktree's files and `clean` leaves the shared slot warm.
 - `--target-dir`, `--message-format` and `CARGO_TARGET_DIR` are owned by agb and dropped with a notice.
 - rustc runs without a wrapper such as sccache: the rustc wrapper variables are set empty, which also overrides `build.rustc-wrapper` in Cargo's config. A wrapper's cache key can miss inputs that change the result; reuse is decided by Cargo alone.
 - After `build` or `rustc`, the products of the packages you asked for (`.a`, `.dylib`, programs) are copied to `.agents/agent-build/output/target/` at the same paths as in a target directory, e.g. `.agents/agent-build/output/target/aarch64-apple-ios/release/libcore_ffi.a`, so packaging steps after cargo (bindings, `lipo`, xcframeworks) read them there.

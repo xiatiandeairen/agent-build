@@ -1,6 +1,6 @@
 ---
 name: agb
-description: agb 在固定的构建槽里编译 Xcode 工程和 Rust 项目：在 worktree 里跑 xcodebuild 的 build、test、archive，或 cargo 的 build、test、run、check 时使用，写成 `agb xcodebuild ...`、`agb cargo ...` 代替直接调用；编译慢、缓存命中低、要给工程提速时也用。
+description: agb 在固定的构建槽里编译 Xcode 工程和 Rust 项目：在 worktree 里跑任何 xcodebuild 或 cargo 命令时使用，写成 `agb xcodebuild ...`、`agb cargo ...` 代替直接调用，会编译的进槽，其余原样执行；编译慢、缓存命中低、要给工程提速时也用。
 ---
 
 # agb
@@ -9,17 +9,17 @@ agb 把当前 worktree 的内容同步进这个项目固定路径的槽（一份
 
 ## 用哪个命令
 
-| 要做的事 | 命令 |
+任何 `xcodebuild`、`cargo` 命令前面都加 `agb`，不用先判断：
+
+| 调用 | agb 做什么 |
 | --- | --- |
-| xcodebuild 的 build、test、archive、build-for-testing、test-without-building | `agb xcodebuild <参数>` |
-| `-showBuildSettings`、`-list` 这类只打印信息的 | `agb xcodebuild <参数>`，输出原样给出 |
-| `-exportArchive` | 直接 `xcodebuild`：它不编译，agb 不接 |
-| cargo 的 build、check、test、bench、run、doc、clippy、rustc、clean | `agb cargo <参数>` |
-| cargo 的 fmt、fix、`clippy --fix`、add、remove、update、install 等改文件或不编译的 | 在 worktree 里直接 `cargo`：交给 agb 会以 64 退出 |
+| xcodebuild 带 `-scheme`（或 `-xctestrun`、`-testProductsPath`）的 build、test、archive、build-for-testing、test-without-building、analyze，或不写动作 | 在槽里编，按下面「跑一次编译」处理 |
+| cargo 的 build、check、test、bench、run、doc、clippy、rustc | 同上 |
+| 其余：`-list`、`-showBuildSettings`、`-version`、`-exportArchive`、`-create-xcframework`、`-resolvePackageDependencies`、只有 `clean` 的；cargo 的 fmt、add、update、`clippy --fix`、clean、metadata、install 等 | 先打一行 `agb: not a slot build; running as is: ...`，然后在当前目录原样执行，和不加 agb 一样：参数、环境、输出、退出码都是工具自己的 |
 
 本机装了 aq 时，经它排队：`aq run -- agb xcodebuild <参数>`、`aq run -- agb cargo <参数>`（排队和等待按 aq skill）。
 
-`agb cargo clean` 清空的是这个项目所有 worktree 共用的槽里的 target 目录，之后每个 worktree 都要从头编；编译结果不对时先看错误行，不靠 clean。
+clean 原样执行，清的是 worktree 自己的，不碰槽；编译结果不对时先看错误行，不靠 clean。
 
 ## 跑一次编译
 
@@ -54,7 +54,7 @@ xcodebuild、cargo 的完整输出写进日志，终端只有 agb 整理过的�
 | 退出码 | 意思 | 下一步 |
 | --- | --- | --- |
 | 0 | 编译成功 | 继续 |
-| 64 | agb 的参数写法错，或 cargo 子命令不在槽里跑（与 xcodebuild 自己的参数错误同码） | 按提示改调用，或直接用 cargo |
+| 64 | agb 的参数写法错（与 xcodebuild 自己的参数错误同码） | 按提示改调用 |
 | 125 | 同步槽失败，这次没有编译 | 把错误行转告用户；常见原因是子模块本机拿不到 |
 | 127 | 找不到 xcodebuild 或 cargo | 告诉用户检查 Xcode 安装和 `xcode-select`，或 Rust 工具链 |
 | 128+N | agb 收到信号 N 被中断，已停掉整组子进程 | 需要就重跑 |

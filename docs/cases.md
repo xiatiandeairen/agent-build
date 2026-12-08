@@ -33,38 +33,41 @@
 | A22 | 两个 worktree：X 在新提交（版本 v2），Y 在旧提交（v1）且源码修改时间早于任何一次编译；按 X、Y、X、Y 轮流 `agb cargo run` → 每次输出自己提交的版本 | Cargo 只看修改时间：共用 target 时旧 worktree 静默拿到别人的产物（实测 h2：1.3 秒、重编 0 个） | 集成 | 已实现 |
 | A23 | X 编过后，同一提交的 worktree Y 编 → `rebuilt=0`；Y 只改了 sample-ffi 的程序 → `agb: rebuilt: sample-ffi` | 同步碰了没变的文件，换 worktree 就全量重编（结果仍正确，最难发现） | 集成 | 已实现 |
 | A24 | 环境里 `RUSTC_WRAPPER` 指向一个一运行就失败的脚本 → 编译照常成功，输出 `agb: RUSTC_WRAPPER cleared` | kache 一类 wrapper 混进槽，带进它缓存 key 的漏洞（C 编译器前的缓存是前提 R3，不由 agb 处理） | 集成 | 已实现 |
-| A25 | 带 `--target-dir`、环境变量 `CARGO_TARGET_DIR`、指向 worktree 的 `--manifest-path` → 前者丢掉并提示、目录不被创建，后者改指向槽并提示；`fmt`、`add`、`update`、`clippy --fix`、`install` → 退出码 64；`clean` → 清空槽里的 target 目录 | 改的是槽里的文件、下次同步就被冲掉；编的是 worktree 而不是槽，同步白做 | 集成 | 已实现 |
+| A25 | 带 `--target-dir`、环境变量 `CARGO_TARGET_DIR`、指向 worktree 的 `--manifest-path` → 前者丢掉并提示、目录不被创建，后者改指向槽并提示 | 编的是 worktree 而不是槽，同步白做 | 集成 | 已实现 |
 | A26 | build 后 output 的 `target/` 里只有 `debug/libsample_ffi.a` 和 `debug/sample-tool`；之后 `check`、`test` 不动它；编译失败 → 没有 `target/`，也不输出 `products=` | 拷了 GB 级中间产物；把旧产物当成这次的 | 集成 | 已实现 |
 | A27 | 同一仓库：假 xcodebuild 编译进行中时 `agb cargo build` → 输出在等它、它结束后才编；两者都成功，output 里 `Products/` 和 `target/` 并存 | 两个工具同时写一个槽，或互相删掉对方的产物 | 集成 | 已实现 |
 | A28 | rust-sdk 实测：两个 worktree 日常编译、A→B→A、一个 worktree 改代码后另一个切回、出包脚本那条 4 目标平台的 cargo build 改走 agb；记录耗时；切回后的 `libcore_ffi.a` 与冷编逐字节一致。2026-11-21 实测（44b1806，全新槽，load average 约 18）：dev 冷编 29.1 秒；不改再编 0.7 秒；同提交的另一个 worktree 0.7 秒、`rebuilt=0`；换到 Cargo.lock 不同的旧提交 B 20.2 秒、重编 17 个；切回 A 6.7 秒、重编 13 个，哈希与冷编相同；A2 加一个导出函数后编 3.5 秒、重编 1 个、产物里有该符号，A 再编 3.2 秒、哈希与冷编相同且没有该符号；出包 4 个目标平台冷编 218.7 秒，同提交另一个 worktree 1.1 秒、`rebuilt=0`、4 个 `.a` 哈希都相同（这组用 44b1806，当时 agb 还设 `KACHE_DISABLED=1`，之后按 R3 去掉）。同时编译（d29093e，热槽）：A 与 A2、A2 改代码与 A、A/A2/B 三个、A 出包与 A2 日常编译四组同时发起，持槽区间互不重叠，后到的输出在等谁，各自产物哈希正确（A2 的改动只出现在 A2 的产物里）；B 用过槽后 A 出包重编 52 个单元（13 个工作区包 × 4 个目标平台，122.7 秒），是槽内容来回切换的代价。未做：出包脚本其余步骤（UniFFI 生成、strip、xcframework）改读 `output/target/`，属接入方 | 样例工程证明不了真实项目上的收益和正确性 | 实测 | 已实现 |
 | A29 | 依赖动态 SwiftPM 包的 iOS App：worktree A 编完，worktree B（包里返回不同的值）编进同一个槽，再把 A 的 output 里的 `.app` 装到模拟器启动 → 加载的是 A 的动态库；再用 `agb xcodebuild test-without-building` 跑 A 的依赖该包的测试 → 测的是 A 的动态库。2026-12-07 原型工程实测：装包时 A、B 各打印自己的版本，rpath 指向 `<槽>/out/<哈希>`；槽里是 B 的库时，A 的测试通过（只认 A 的版本），改动前的 agb 也通过，因为 `.xctestrun` 的 `DYLD_FRAMEWORK_PATH` 先于 rpath 指向 output；改写后的 `.xctest` 签名校验通过 | 装到模拟器的包按 rpath 加载槽里别的 worktree 刚编的库（D10） | 实测 | 已实现 |
 | A30 | 同项目 worktree A 编完，槽里留下 A 的编译生成、没声明的被忽略文件（生成代码、`venv/`、被忽略目录里声明路径旁边的文件、子模块里的 `build/` 和 `.xcframework`）→ A 不改再编，它们都还在；换 worktree B 编 → 它们都不在槽里，槽里被跟踪和未忽略的文件与 B 相同；B 声明的输入（文件、被忽略目录里的路径、子模块里的路径）内容是 B 的，内容和修改时间都没变的不被删也不被重写（ctime 不变）；B 有同名的被忽略文件但没声明、编译报错带着它的路径 → P8 点名它 | 上一个 worktree 编出来的被忽略文件留在槽里，下一个 worktree 悄悄用上（matrx-ios 旧 Rust 绑定报 15 个 `Cannot find type`）；清的时候把几 GB 的声明输入删了再整份拷回 | 集成 | 已实现 |
+| A31 | xcodebuild 不编译的调用（`-list`、`-version`、`-showsdks`、`-showBuildSettings -scheme App`、`-showdestinations -scheme App`、`-resolvePackageDependencies -scheme App`、`-exportArchive -archivePath a.xcarchive …`、`-create-xcframework …`、不带 `-scheme` 的 `build -target App`、只有 `clean` 的 `clean -scheme App`）→ stderr 先一行 `agb: not a slot build; running as is: …`，然后假 xcodebuild 收到的参数与输入逐个相同（`-archivePath` 等不丢、不注入），工作目录是调用目录（含子目录），其余输出逐字节是它的，退出码是它的；新项目不建槽，已有槽的文件修改时间不变；worktree 的 output 不动；另一个 agb 占着槽时不等 | 不编译的调用被注入它不认的参数（`-list` 因 `-derivedDataPath` 失败）；`-exportArchive` 的 `-archivePath` 被丢；查一下信息就等锁、删上次的产物 | 集成 | 已实现 |
+| A32 | cargo 不在槽里编的调用（`fmt`、`fmt --check`、`add`、`update`、`clippy --fix`、`metadata`、`install --path .`、`clean`、不认识的子命令如 `ndk build`、没有子命令的 `--version`）→ 同 A31：一行提示、参数、工作目录、退出码、输出都是 cargo 的；`RUSTC_WRAPPER`、`CARGO_TARGET_DIR` 照样生效、`--target-dir` 不丢；`fmt` 改的是 worktree 里的文件；`clean` 不动槽的 target 目录，之后在槽里再编不重编 | fmt、add 被拒，agent 只能去掉 agb 重试，或改到槽里被下次同步冲掉；clean 把所有 worktree 共用的槽清冷 | 集成 | 已实现 |
+| A33 | 直通的进程行为：工具打印的 pid 就是 agb 的 pid（exec，不另起子进程），stdin 原样交给它；工具不存在 → 退出码 127 并说明；不在 git 仓库里直通照常执行，进槽的调用仍按 A1.4 退出 64 | 包一层子进程后信号、stdin、退出状态和直接调用不一样；直通也要求 git 仓库 | 集成 | 已实现 |
+| A34 | 会编译的调用都进槽：xcodebuild 带 `-scheme`、`-xctestrun` 或 `-testProductsPath` 的 `build`、`test`、`archive`、`build-for-testing`、`test-without-building`、`analyze`、`clean build`、不写动作的（默认 build）；cargo 的 `build`、`b`、`rustc`、`check`、`c`、`clippy`（不带 `--fix`）、`doc`、`d`、`test`、`t`、`bench`、`run`、`r`，含 `+工具链`、子命令前的选项和 `--` 之后的参数 → 走槽里的完整流程，没有直通提示 | 该进槽的被判成直通，在 worktree 里悄悄冷编，槽没用上 | 单元；集成 | 已实现 |
+| A35 | 真实项目实测：matrx-ios 的 `agb xcodebuild -list -workspace R100.xcworkspace`、`-version` 与直接调用的输出（去掉提示行）相同；`-workspace R100.xcworkspace -scheme R100 … build` 进槽、`~/Library/Developer/Xcode/DerivedData/` 不新增 `R100-*`；archive 后 `agb xcodebuild -exportArchive -archivePath <output>/R100.xcarchive …` 与直接调用结果相同；im-core 的 `agb cargo fmt --check`、`agb cargo fmt` 与直接调用的退出码和 `git diff` 相同，`agb cargo clean` 后 `agb cargo build` 为 `rebuilt=0`，`agb cargo metadata --format-version 1` 的 stdout 是合法 JSON | 样例工程证明不了真实项目的调用都分得对 | 实测 | 待实现 |
 | A10 | 价值验证：在公开 app 上按下方"价值验证"表跑 V1–V7（同机、交替跑基准和 agb、各 3 次取中位数、开跑前负载低于 CPU 核数），每项达到它的通过线；切回已编过的提交时产物可复现部分与冷编逐字节一致 | 速度声明没有基准、判不了对错；单次测量在负载噪声下不可比 | 实测 | 待实现 |
 
 ## 内层细节
 
 | 编号 | 情形 → 预期 | 防什么错 | 验证 | 状态 |
 | --- | --- | --- | --- | --- |
-| A1.1 | 第一个词既不是 `xcodebuild` 也不是 `cargo`（`xcrun xcodebuild`、绝对路径、`swift`）、带 `-exportArchive`、没有参数 → 退出码 64 并提示正确写法或用法 | 把别的命令当编译执行 | 单元 | 已实现 |
+| A1.1 | 第一个词既不是 `xcodebuild` 也不是 `cargo`（`xcrun xcodebuild`、绝对路径、`swift`）、没有参数 → 退出码 64 并提示正确写法或用法 | 把别的命令当编译执行 | 单元 | 已实现 |
 | A1.2 | 带 `-derivedDataPath`、`-archivePath`、`-resultBundlePath` → 每个丢掉并各提示一行，其余参数顺序不变 | 丢参数时多吃或少吃一个值，参数错位 | 单元 | 已实现 |
 | A1.3 | 注入的参数恰好是缓存设置 + 槽里的 `-derivedDataPath`，加上 worktree 的 `.agents/agent-build/output/` 里的 `-resultBundlePath`，archive 时再加那里的 `-archivePath`；不含其他编译设置 | 越界改设置；漏注入 `-derivedDataPath` 而写进 Xcode 默认目录 | 单元 | 已实现 |
 | A1.4 | 在不是 git 仓库的目录运行 → 退出码 64，说明需要 git 仓库 | 在任意目录乱建槽 | 集成 | 已实现 |
 | A1.5 | 在 worktree 子目录里运行 → xcodebuild 的工作目录是槽里同一子目录；输出路径改写成 worktree 子目录下的路径 | 34% 的工程在子目录，这条路径零测试；算错时 xcodebuild 在槽根目录运行，找不到工程 | 集成 | 已实现 |
-| A1.6 | 带 `-resolvePackageDependencies` → 按信息命令处理：注入槽的 `-derivedDataPath`（包解析进槽），不注入结果包，原样输出，不给产物路径 | 11% 的 CI 用它；落进编译分支会打印不存在的产物目录，并去读不存在的结果包 | 单元 | 已实现 |
 | A1.7 | `-workspace`、`-project`、`-xctestrun` 的值是 worktree 里的绝对路径（含经符号链接的写法）→ 改写成槽里的同一路径，各提示一行；worktree 之外的路径不动；指向 worktree 的 `.agents/agent-build/output/` 的（绝对或相对）→ 给 xcodebuild 这个 worktree 里的绝对路径，不提示（槽里没有这份） | 7% 的 CI 用 `$GITHUB_WORKSPACE/…` 指工程；原样传过去编的是 worktree 里的工程，同步白做，G1/G2 悄悄失效；output 里的 `.xctestrun` 被改指到槽里不存在的文件 | 单元；集成 | 已实现 |
 | A1.8 | 带 `-clonedSourcePackagesDirPath` → 和其他输出位置参数一样丢掉并提示一行，包检出留在槽里 | 指向槽外时包在每次的新路径上编，缓存不命中 | 单元 | 已实现 |
 | A2.1 | 槽目录名 = origin 最后一段 + 地址哈希 8 位；fork 同名不撞；没有 origin 时用主仓库 git 目录算；同一仓库的各 worktree 得到同一个名字 | 不同项目共用一个槽（结果错），或同一项目分到两个槽（变冷） | 单元 | 已实现 |
 | A3.1 | 解析 `git status --porcelain -z`：首条以空格开头、文件名含空格、空输出 | 已踩过的"路径丢首字符" | 单元 | 已实现 |
 | A5.2 | 不同项目的锁路径不同，同项目的相同 | 误用全局锁，不同项目互相等 | 单元 | 已实现 |
-| A6.1 | 退出码映射：参数错误 64（同 xcodebuild）、同步失败 125（同 env、timeout 的包装器自身失败）、编译失败原样传递、被信号终止时为 128 + 信号号 | CI 按退出码误判 | 单元 | 已实现 |
+| A6.1 | 退出码映射：参数错误 64（同 xcodebuild）、同步失败 125（同 env、timeout 的包装器自身失败）、编译失败原样传递、被信号终止时为 128 + 信号号；直通时就是工具自己的（A33） | CI 按退出码误判 | 单元 | 已实现 |
 | A7.1 | 汇总行字段：结果、槽、同步耗时、编译耗时、命中/未命中、日志位置 | 字段缺失或格式变化，依赖它的 agent 读不到 | 单元 | 已实现 |
 | A7.2 | 从录制的结果包 JSON 读出：错误和警告及其位置（行列从 0 转成从 1 数，路径百分号解码）、失败的测试和原因、Xcode `BuildOperationMetrics` 里的命中/未命中计数、按 target 汇总的未命中任务 | 位置差一行、把非缓存计数算进去、按 target 归错 | 单元 | 已实现 |
 | A7.3 | 从录制的 build log 的各节耗时切出阶段：解析依赖、依赖图、规划、执行，加起来等于总耗时 | 节名识别错，耗时归错阶段 | 单元 | 已实现 |
 | A7.4 | Xcode 警告缓存需要 explicit modules 时，找出 Swift 编译任务都没有缓存提示的 target；没有警告时不报 | 漏报 P4，或在缓存正常时误报 | 单元 | 已实现 |
 | A7.5 | 路径改写只在路径边界：槽路径 → worktree 路径；前缀相似的其他路径、DerivedData 路径不动；worktree 路径含空格；槽路径一开始就按 Xcode 的写法记（`/private/var/…` 记作 `/var/…`） | agent 去改槽里的文件，或路径被改坏 | 单元；集成 | 已实现 |
-| A7.6 | 只打印信息的命令（`-showBuildSettings`、`-list` 等）原样输出 xcodebuild 的内容，不注入结果包；错误按编译器格式打印 | 查询命令被静默，或被注入它不认识的参数 | 单元；集成 | 已实现 |
-| A7.7 | 按动作给出路径，都在 worktree 的 `.agents/agent-build/output/` 下：有结果包就给结果包；build、test 成功且这次编出了产物 → 产物目录，说明"被这个 worktree 下次 agb 编译替换"；archive 成功 → .xcarchive，不给产物；没编译的（test-without-building）不给产物；编译失败只给结果包；信息命令不给 | 给出不存在、不对或会被别人改写的路径 | 单元 | 已实现 |
-| A19.1 | 只有产出同类东西的运行才替换它：在子目录运行 → output 仍在 worktree 根；上次中断留下的 `.staging/` 在这次开头删掉；信息命令（`-showBuildSettings`）不动 output；test-without-building 用 output 里的 `.xctestrun` 跑 → 产物不变，结果包和日志换成这次的；archive → 删掉旧的 .xcarchive、留下这次的，产物不变 | 两段式测试的第二段删掉了它要测的产物；查一下设置就丢了上次编译的结果；半份产物被当成完整的 | 集成 | 已实现 |
+| A7.7 | 按动作给出路径，都在 worktree 的 `.agents/agent-build/output/` 下：有结果包就给结果包；build、test 成功且这次编出了产物 → 产物目录，说明"被这个 worktree 下次 agb 编译替换"；archive 成功 → .xcarchive，不给产物；没编译的（test-without-building）不给产物；编译失败只给结果包 | 给出不存在、不对或会被别人改写的路径 | 单元 | 已实现 |
+| A19.1 | 只有产出同类东西的运行才替换它：在子目录运行 → output 仍在 worktree 根；上次中断留下的 `.staging/` 在这次开头删掉；test-without-building 用 output 里的 `.xctestrun` 跑 → 产物不变，结果包和日志换成这次的；archive → 删掉旧的 .xcarchive、留下这次的，产物不变 | 两段式测试的第二段删掉了它要测的产物；半份产物被当成完整的 | 集成 | 已实现 |
 | A19.2 | Swiftfin 模拟器 build：把 1.1G 产物克隆进 output 多花的时间 ≤ 1 秒（假设，依据单独测克隆 0.43 秒）；worktree 在另一个卷（`hdiutil` 建的磁盘映像）上 → 退回普通复制，产物完整，退出码 0。2026-11-21 实测：克隆 2440 个文件 0.44～0.47 秒，空编译时编译结束后的全部收尾 1.1 秒；跨卷 SampleApp 退出码 0、产物完整 | 克隆退化成全量复制，拖慢每次编译；跨卷时直接失败 | 实测 | 已实现 |
 | A7.9 | 读 JSON：对象、数组、带转义和 Unicode 的字符串、数字、布尔、null；残缺或多余的输入返回空，不崩溃 | 结果包读坏了让 agb 崩溃或读错 | 单元 | 已实现 |
 | A7.10 | 退出码 0、结果包里却记着错误（构建脚本打印 `error:` 后以 0 退出）→ 这些错误每条一行 `agb: error that did not fail the build: …`，没有编译器格式的 `error:` 行，汇总行 `errors=0`、警告数不变；退出码非 0 时错误照旧按编译器格式输出并计数 | 编译成功却报 `errors=2`，agent 或 CI 按错误数误判失败、去修不需要修的东西 | 单元；集成 | 已实现 |
@@ -72,7 +75,7 @@
 | A16.1 | 配置 `cache_limit: 1M`：编完这个项目的缓存超过 1M → 删掉它，汇总行前输出一行说明；没超过 → 不动；另一个项目的缓存不受影响；大小按二进制单位（1G = 1024³ 字节）、按占用的磁盘块计 | 超限不清理、清错项目、单位算错 | 单元；集成 | 已实现 |
 | A11.1 | 项目文件解析：`ignored_inputs:` 下的 `- 路径`，引号和注释；绝对路径、`..`、仓库根目录、未知键、缩进不对 → 报错带行号 | 越出仓库的路径被同步，或写错被悄悄忽略 | 单元 | 已实现 |
 | A11.2 | 从编译输出里找出槽内路径：引号包围、`文件:行:列`、括号里、含空格；前缀相似的其他目录不算；同一路径只算一次 | 漏掉缺失的文件，或把别的路径当成槽内路径 | 单元 | 已实现 |
-| A25.1 | 解析 cargo 参数：跳过 `+工具链`、子命令前的选项和它们的值找到子命令，认得别名（`b`、`t`）；只放行编译类和 `clean`；`--target-dir`、`--message-format`（两种写法）连同值丢掉，`--` 之后不动；`--message-format=json` 插在子命令后；清空的 wrapper 变量恰好 4 个；`--manifest-path` 两种写法都能改指 | 丢参数时错位；把 `--` 后程序的参数当成 cargo 的；漏清某个 wrapper | 单元 | 已实现 |
+| A25.1 | 解析 cargo 参数：跳过 `+工具链`、子命令前的选项和它们的值找到子命令，认得别名（`b`、`t`）；编译类进槽，`clean`、`clippy --fix`、其余子命令和没有子命令的直通；`--target-dir`、`--message-format`（两种写法）连同值丢掉，`--` 之后不动；`--message-format=json` 插在子命令后；清空的 wrapper 变量恰好 4 个；`--manifest-path` 两种写法都能改指 | 丢参数时错位；把 `--` 后程序的参数当成 cargo 的；漏清某个 wrapper | 单元 | 已实现 |
 | A21.1 | 用录制的真 cargo JSON：错误、警告取主 span，相对路径按工作区根补成绝对路径，依赖的绝对路径不动；note 和 "for more information" 不算诊断；没有 span 的链接错误照样算错误；非 JSON 行不是消息；测试框架输出里取出失败的测试和 panic 位置 | 位置差一行、指到次要 span、漏报链接错误 | 单元 | 已实现 |
 | A21.2 | 按 Cargo 的 `fresh` 数复用和重编，本项目重编的包每个只记一次；包 id 省略包名（目录名即包名）时取目录名；汇总行字段 | 计数错、把依赖算成本项目；rust-sdk 上显示成 `0.0.0` | 单元 | 已实现 |
 | A26.1 | 产物只取本项目包的 bin、staticlib、cdylib、dylib 的最终文件，不取 `.rlib`、`deps/`、构建脚本、测试框架、依赖 | 拷进中间产物或依赖 | 单元 | 已实现 |

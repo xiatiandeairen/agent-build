@@ -1,7 +1,8 @@
 //! What the caller asked for: `agb cargo <args...>`.
-//! Only subcommands that build (and `clean`) run in the slot; the target directory and the message
-//! format belong to agb, so the flags that set them are dropped here. Everything after `--` belongs
-//! to the program or test harness and is passed on untouched.
+//! Only subcommands that build run in the slot; the rest (`fmt`, `add`, `clean`, …) run as is in the
+//! worktree. In the slot the target directory and the message format belong to agb, so the flags
+//! that set them are dropped here. Everything after `--` belongs to the program or test harness and
+//! is passed on untouched.
 
 /// What the subcommand does, which decides what agb reads and hands back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,8 +15,6 @@ pub enum Kind {
     Test,
     /// `check`, `clippy`, `doc`: diagnostics only.
     Check,
-    /// `clean`: removes the slot's target directory; its output is shown as is.
-    Clean,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,21 +28,12 @@ pub struct Invocation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CargoError {
-    NoSubcommand,
-    /// The subcommand does not build, or changes files that the next sync would put back.
-    NotBuilding(String),
     MissingValue(String),
 }
-
-pub const USAGE: &str = "usage: agb cargo <build|check|test|bench|run|doc|clippy|rustc|clean> [arguments...]";
 
 impl CargoError {
     pub fn message(&self) -> String {
         match self {
-            CargoError::NoSubcommand => USAGE.to_string(),
-            CargoError::NotBuilding(s) => {
-                format!("`cargo {s}` is not run in the build slot: agb only builds; run cargo directly for it\n{USAGE}")
-            }
             CargoError::MissingValue(f) => format!("{f} needs a value"),
         }
     }
@@ -60,20 +50,19 @@ fn kind_of(sub: &str) -> Option<Kind> {
         "run" | "r" | "bench" => Kind::Run,
         "test" | "t" => Kind::Test,
         "check" | "c" | "clippy" | "doc" | "d" => Kind::Check,
-        "clean" => Kind::Clean,
         _ => return None,
     })
 }
 
-/// `argv` is everything after `cargo`.
-pub fn parse(argv: &[String]) -> Result<Invocation, CargoError> {
+/// `argv` is everything after `cargo`. `None`: it does not build in the slot (no subcommand, one that
+/// does not build, or one that changes the worktree's files such as `clippy --fix`), so it runs as is.
+pub fn parse(argv: &[String]) -> Result<Option<Invocation>, CargoError> {
     let end = argv.iter().position(|a| a == "--").unwrap_or(argv.len());
     let (ours, theirs) = argv.split_at(end);
-    let sub_at = subcommand_at(ours).ok_or(CargoError::NoSubcommand)?;
-    let sub = &ours[sub_at];
-    let kind = kind_of(sub).ok_or_else(|| CargoError::NotBuilding(sub.clone()))?;
+    let Some(sub) = subcommand_at(ours).map(|at| &ours[at]) else { return Ok(None) };
+    let Some(kind) = kind_of(sub) else { return Ok(None) };
     if sub == "clippy" && ours.iter().any(|a| a == "--fix") {
-        return Err(CargoError::NotBuilding("clippy --fix".to_string()));
+        return Ok(None);
     }
     let mut args = Vec::new();
     let mut dropped = Vec::new();
@@ -92,7 +81,7 @@ pub fn parse(argv: &[String]) -> Result<Invocation, CargoError> {
         i += 1;
     }
     args.extend(theirs.iter().cloned());
-    Ok(Invocation { args, dropped, kind })
+    Ok(Some(Invocation { args, dropped, kind }))
 }
 
 /// Index of the subcommand: the first word that is neither a `+toolchain`, an option, nor an
@@ -114,12 +103,9 @@ fn subcommand_at(args: &[String]) -> Option<usize> {
 }
 
 /// The arguments agb adds before the caller's: cargo's JSON messages, which the report is read
-/// from. `clean` takes none. The target directory goes in the environment (`env`).
-pub fn injected(kind: Kind) -> Vec<String> {
-    match kind {
-        Kind::Clean => Vec::new(),
-        _ => vec!["--message-format=json".to_string()],
-    }
+/// from. The target directory goes in the environment (`env`).
+pub fn injected() -> Vec<String> {
+    vec!["--message-format=json".to_string()]
 }
 
 /// Inserts `injected` right after the subcommand, so options of a subcommand stay with it and
@@ -127,7 +113,7 @@ pub fn injected(kind: Kind) -> Vec<String> {
 pub fn command_line(inv: &Invocation) -> Vec<String> {
     let mut v = inv.args.clone();
     if let Some(at) = subcommand_at(&v[..v.iter().position(|a| a == "--").unwrap_or(v.len())]) {
-        let extra = injected(inv.kind);
+        let extra = injected();
         v.splice(at + 1..at + 1, extra);
     }
     v
@@ -177,33 +163,49 @@ mod tests {
 
     // A25.1
     #[test]
-    fn finds_the_subcommand_and_runs_only_those_that_build() {
-        let kind = |s: &[&str]| parse(&v(s)).map(|i| i.kind);
-        assert_eq!(kind(&["build", "-p", "x"]), Ok(Kind::Build));
-        assert_eq!(kind(&["+1.83.0", "--config", "build.jobs=2", "-v", "test"]), Ok(Kind::Test));
-        assert_eq!(kind(&["--color", "never", "b"]), Ok(Kind::Build));
-        assert_eq!(kind(&["rustc", "--crate-type", "staticlib"]), Ok(Kind::Build));
-        for (sub, k) in [("run", Kind::Run), ("bench", Kind::Run), ("check", Kind::Check), ("clippy", Kind::Check)] {
-            assert_eq!(kind(&[sub]), Ok(k), "{sub}");
+    fn finds_the_subcommand_and_builds_in_the_slot_only_those_that_build() {
+        let kind = |s: &[&str]| parse(&v(s)).map(|i| i.map(|i| i.kind));
+        assert_eq!(kind(&["build", "-p", "x"]), Ok(Some(Kind::Build)));
+        assert_eq!(kind(&["+1.83.0", "--config", "build.jobs=2", "-v", "test"]), Ok(Some(Kind::Test)));
+        assert_eq!(kind(&["--color", "never", "b"]), Ok(Some(Kind::Build)));
+        assert_eq!(kind(&["rustc", "--crate-type", "staticlib"]), Ok(Some(Kind::Build)));
+        for (sub, k) in [("run", Kind::Run), ("r", Kind::Run), ("bench", Kind::Run), ("t", Kind::Test)] {
+            assert_eq!(kind(&[sub]), Ok(Some(k)), "{sub}");
         }
-        assert_eq!(kind(&["doc"]), Ok(Kind::Check));
-        assert_eq!(kind(&["clean"]), Ok(Kind::Clean));
-        for sub in
-            ["fmt", "fix", "add", "remove", "update", "generate-lockfile", "vendor", "install", "publish", "package", "metadata", "tree"]
-        {
-            assert_eq!(kind(&[sub]), Err(CargoError::NotBuilding(sub.into())), "{sub}");
+        for sub in ["check", "c", "clippy", "doc", "d"] {
+            assert_eq!(kind(&[sub]), Ok(Some(Kind::Check)), "{sub}");
         }
-        assert_eq!(kind(&["clippy", "--fix"]), Err(CargoError::NotBuilding("clippy --fix".into())));
-        assert_eq!(kind(&["run", "--", "--fix"]), Ok(Kind::Run), "after -- belongs to the program");
-        assert_eq!(kind(&[]), Err(CargoError::NoSubcommand));
-        assert_eq!(kind(&["--version"]), Err(CargoError::NoSubcommand));
-        assert!(CargoError::NotBuilding("fmt".into()).message().contains("run cargo directly"));
+        assert_eq!(kind(&["clippy", "--", "-D", "warnings"]), Ok(Some(Kind::Check)));
+        assert_eq!(kind(&["run", "--", "--fix"]), Ok(Some(Kind::Run)), "after -- belongs to the program");
+        for sub in [
+            "fmt",
+            "fix",
+            "add",
+            "remove",
+            "update",
+            "generate-lockfile",
+            "vendor",
+            "install",
+            "publish",
+            "package",
+            "metadata",
+            "tree",
+            "clean",
+            "ndk",
+            "nextest",
+        ] {
+            assert_eq!(kind(&[sub]), Ok(None), "{sub}");
+        }
+        assert_eq!(kind(&["clippy", "--fix"]), Ok(None));
+        assert_eq!(kind(&[]), Ok(None));
+        assert_eq!(kind(&["--version"]), Ok(None));
     }
 
     // A25.1
     #[test]
     fn drops_the_target_dir_and_message_format_with_their_values_but_not_after_dashes() {
         let inv = parse(&v(&["build", "--target-dir", "/t", "-p", "x", "--message-format=short", "--release", "--", "--target-dir", "y"]))
+            .unwrap()
             .unwrap();
         assert_eq!(inv.args, v(&["build", "-p", "x", "--release", "--", "--target-dir", "y"]));
         assert_eq!(inv.dropped, v(&["--target-dir /t", "--message-format short"]));
@@ -213,12 +215,11 @@ mod tests {
     // A25.1
     #[test]
     fn adds_json_messages_after_the_subcommand_and_clears_rustc_wrappers() {
-        let line = |s: &[&str]| command_line(&parse(&v(s)).unwrap());
+        let line = |s: &[&str]| command_line(&parse(&v(s)).unwrap().unwrap());
         assert_eq!(
             line(&["+1.83.0", "test", "-p", "x", "--", "--nocapture"]),
             v(&["+1.83.0", "test", "--message-format=json", "-p", "x", "--", "--nocapture"])
         );
-        assert_eq!(line(&["clean"]), v(&["clean"]));
         let e = env("/s/target");
         assert_eq!(e[0], ("CARGO_TARGET_DIR".to_string(), "/s/target".to_string()));
         assert_eq!(e.len(), 1 + WRAPPER_VARS.len());

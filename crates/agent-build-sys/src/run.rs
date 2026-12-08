@@ -91,3 +91,10 @@ pub fn run(
         None => Ended::Exited(status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))),
     })
 }
+
+/// Replaces this process with `program`, in the current directory with the current environment,
+/// stdin, stdout and stderr, so it runs exactly as if called directly: same process, same signals,
+/// same exit status. Returns only when it could not be started.
+pub fn exec(program: &str, args: &[String]) -> io::Error {
+    Command::new(program).args(args).exec()
+}

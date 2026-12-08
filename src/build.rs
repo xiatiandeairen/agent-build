@@ -1,15 +1,15 @@
 //! Steps 5 and 6 of a run: run xcodebuild in the slot with its output locations and the cache,
 //! keep its full output in the worktree's log, then report from the result bundle: errors, failed tests,
-//! preconditions, cache, where the outputs are. Information commands (`-showBuildSettings`, …)
-//! print xcodebuild's output as is instead.
-use crate::app::Context;
+//! preconditions, cache, where the outputs are.
+use crate::app::{self, Context};
 use agent_build_core::args::{self, Action, Outputs};
 use agent_build_core::json::{self, Json};
 use agent_build_core::report::{self, Outcome, Summary};
+use agent_build_core::route::Tool;
 use agent_build_core::xcresult::{self, Severity};
 use agent_build_core::{config, output, project};
 use agent_build_sys::lock::SlotLock;
-use agent_build_sys::run::{self, Ended, Stream};
+use agent_build_sys::run::{self, Ended};
 use agent_build_sys::{cache, deliver, ignored, sync, xcresult as tool};
 use std::collections::VecDeque;
 use std::fs::{self, File};
@@ -23,45 +23,31 @@ const TAIL: usize = 30;
 pub fn run(ctx: &Context, inv: &args::Invocation, lock: &SlotLock, sync_secs: f64) -> Outcome {
     let out = &ctx.output;
     let archive = out.dir.join(args::archive_name(inv.scheme.as_deref()));
-    let quiet = inv.action != Action::Info;
-    // An information command makes no outputs, so it leaves the last build's untouched.
-    let readied = if quiet { deliver::prepare(out, &replaced(ctx, inv)) } else { Ok(()) };
-    if let Err(e) = readied {
+    if let Err(e) = deliver::prepare(out, &replaced(ctx, inv)) {
         eprintln!("agb: cannot ready the output directory {}: {e}", out.dir.display());
         return Outcome::SyncFailed;
     }
     let (dd, archive_s, bundle_s) = (text(&ctx.paths.derived_data), text(&archive), text(&out.result_bundle));
     let outputs = Outputs { derived_data: &dd, archive: &archive_s, result_bundle: &bundle_s };
-    let mut argv = args::injected(inv.action, &outputs, &text(&ctx.paths.compilation_cache), &ctx.config.cache_limit);
+    let cas = text(&ctx.paths.compilation_cache);
+    let mut argv = args::injected(inv.action, &outputs, &cas, &ctx.config.cache_limit);
     argv.extend(inv.args.iter().cloned());
-    let program = std::env::var("AGENT_BUILD_XCODEBUILD").unwrap_or_else(|_| "xcodebuild".to_string());
-    let log_path = quiet.then(|| out.log.clone());
-    let log_shown = log_path.as_deref().map(text).unwrap_or_else(|| "(not written)".to_string());
-    if quiet {
-        eprintln!("{}", report::started_line(&ctx.slot_name, &log_shown));
-    }
-    let mut log_file = log_path.as_ref().and_then(|p| File::create(p).ok()).map(BufWriter::new);
+    let program = app::program(Tool::Xcodebuild);
+    let log_shown = text(&out.log);
+    eprintln!("{}", report::started_line(&ctx.slot_name, &log_shown));
+    let mut log_file = File::create(&out.log).ok().map(BufWriter::new);
     if let Some(f) = log_file.as_mut() {
         let _ = writeln!(f, "$ {program} {}", argv.join(" ")); // the log is best effort
     }
-    let (slot_src, worktree) = (text(&ctx.paths.source), text(&ctx.worktree));
     let started = Instant::now();
     let mut tail: VecDeque<String> = VecDeque::with_capacity(TAIL + 1);
-    let ended = run::run(&program, &argv, &[], &ctx.paths.source.join(&ctx.prefix), lock, |stream, line| {
+    let ended = run::run(&program, &argv, &[], &ctx.paths.source.join(&ctx.prefix), lock, |_, line| {
         if let Some(f) = log_file.as_mut() {
             let _ = writeln!(f, "{line}"); // best effort
         }
-        if quiet {
-            tail.push_back(line.to_string());
-            if tail.len() > TAIL {
-                tail.pop_front();
-            }
-            return;
-        }
-        let shown = output::to_caller(line, &slot_src, &worktree);
-        match stream {
-            Stream::Out => println!("{shown}"),
-            Stream::Err => eprintln!("{shown}"),
+        tail.push_back(line.to_string());
+        if tail.len() > TAIL {
+            tail.pop_front();
         }
     });
     drop(log_file);

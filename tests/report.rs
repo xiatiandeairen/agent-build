@@ -108,19 +108,3 @@ fn failed_tests_are_named_with_their_reasons() {
     );
     assert!(!r.stderr().contains("no result bundle to read"), "{}", r.all());
 }
-
-// A7.6
-#[test]
-fn information_commands_print_xcodebuild_output_as_is() {
-    let w = World::new("report-info");
-    let a = repo(&w.path("app"));
-    let out = w.path("settings.txt");
-    write(&out, "Build settings for action build and target App:\n    SRCROOT = x\n");
-    let args = w.path("args");
-    let env = [("FAKE_OUTPUT", out.to_string_lossy().into_owned()), ("FAKE_ARGS", args.to_string_lossy().into_owned())];
-    let r = w.run(&a, &["xcodebuild", "-showBuildSettings", "-scheme", "App"], &env);
-    assert_eq!(r.code(), 0, "{}", r.all());
-    assert!(r.stdout().contains("Build settings for action build and target App:"), "{}", r.all());
-    assert!(!kinds(&r).contains(&"building".to_string()), "{}", r.all());
-    assert!(!fs::read_to_string(&args).unwrap_or_default().contains("-resultBundlePath"), "an information command got a result bundle");
-}

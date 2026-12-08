@@ -10,6 +10,7 @@ pub mod macho;
 pub mod output;
 pub mod project;
 pub mod report;
+pub mod route;
 pub mod slot;
 pub mod status;
 pub mod switch;

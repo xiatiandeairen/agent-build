@@ -129,7 +129,7 @@ fn rustc_runs_without_the_callers_wrapper() {
 
 // A25
 #[test]
-fn owns_the_target_directory_points_manifests_at_the_slot_and_refuses_what_does_not_build() {
+fn owns_the_target_directory_and_points_manifests_at_the_slot() {
     let w = World::new("cargo-args");
     let r = sample(&w.path("repo"));
     let elsewhere = w.path("elsewhere");
@@ -140,15 +140,21 @@ fn owns_the_target_directory_points_manifests_at_the_slot_and_refuses_what_does_
     assert!(built.stderr().contains(&format!("agb: ignored --target-dir {dir}")), "{}", built.all());
     assert!(built.stderr().contains("--manifest-path") && built.stderr().contains("building the slot's copy"), "{}", built.all());
     assert!(!elsewhere.exists(), "neither the flag nor the environment moved the target directory");
-    for sub in [&["fmt"][..], &["add", "x"], &["update"], &["clippy", "--fix"], &["install", "--path", "."]] {
-        let refused = agb(&w, &r, sub, &[]);
-        assert_eq!(refused.code(), 64, "{sub:?}: {}", refused.all());
-    }
+}
+
+// A32
+#[test]
+fn clean_runs_as_is_and_leaves_the_slot_warm() {
+    let w = World::new("cargo-clean");
+    let r = sample(&w.path("repo"));
+    assert_eq!(agb(&w, &r, &["build"], &[]).code(), 0);
     let target = w.slot_src().with_file_name("target");
-    assert!(target.is_dir());
     let cleaned = agb(&w, &r, &["clean"], &[]);
     assert_eq!(cleaned.code(), 0, "{}", cleaned.all());
-    assert!(!target.join("debug").exists(), "clean empties the slot's target directory");
+    assert!(cleaned.stderr().starts_with("agb: not a slot build; running as is: cargo clean\n"), "{}", cleaned.all());
+    assert!(target.join("debug").is_dir(), "clean emptied the slot every worktree shares");
+    let again = agb(&w, &r, &["build"], &[]);
+    assert!(again.stderr().contains(" rebuilt=0 "), "the build after clean was not warm: {}", again.all());
 }
 
 // A26

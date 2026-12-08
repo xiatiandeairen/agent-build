@@ -1,12 +1,13 @@
 //! Steps 1–4 of a run: parse the arguments, find the worktree and its slot, take the slot's lock,
-//! and sync the slot to the worktree. Step 5 and 6 (build, report) are in `build`.
+//! and sync the slot to the worktree. Step 5 and 6 (build, report) are in `build`. An invocation
+//! that does not build in the slot skips all of it and runs as is.
 use crate::{build, cargo};
-use agent_build_core::args::Request;
 use agent_build_core::config::{self, Config};
 use agent_build_core::report::{self, Outcome};
+use agent_build_core::route::{self, Request, SlotBuild, Tool};
 use agent_build_core::{args, cargo as cargo_args, project, slot, switch};
 use agent_build_sys::lock::{LockError, SlotLock};
-use agent_build_sys::{git, ignored, signals, sync};
+use agent_build_sys::{git, ignored, run as process, signals, sync};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -26,7 +27,12 @@ pub struct Context {
 }
 
 pub fn run(argv: &[String]) -> Outcome {
-    let (ctx, request) = match prepare(argv) {
+    let request = match route::request(argv) {
+        Ok(Request::Slot(r)) => r,
+        Ok(Request::AsIs(tool, rest)) => return as_is(tool, &rest),
+        Err(m) => return usage(&m),
+    };
+    let (ctx, request) = match prepare(request) {
         Ok(c) => c,
         Err(o) => return o,
     };
@@ -54,9 +60,28 @@ pub fn run(argv: &[String]) -> Outcome {
     }
     let sync_secs = started.elapsed().as_secs_f64();
     match &request {
-        Request::Xcodebuild(inv) => build::run(&ctx, inv, &lock, sync_secs),
-        Request::Cargo(inv) => cargo::run(&ctx, inv, &lock, sync_secs),
+        SlotBuild::Xcodebuild(inv) => build::run(&ctx, inv, &lock, sync_secs),
+        SlotBuild::Cargo(inv) => cargo::run(&ctx, inv, &lock, sync_secs),
     }
+}
+
+/// The program to run for `tool`; tests put a stand-in in its place.
+pub fn program(tool: Tool) -> String {
+    let var = match tool {
+        Tool::Xcodebuild => "AGENT_BUILD_XCODEBUILD",
+        Tool::Cargo => "AGENT_BUILD_CARGO",
+    };
+    env::var(var).unwrap_or_else(|_| tool.name().to_string())
+}
+
+/// Hands over to the tool, unchanged, in the caller's directory: no slot, no lock, no sync.
+fn as_is(tool: Tool, args: &[String]) -> Outcome {
+    eprintln!("{}", report::as_is_line(tool.name(), args));
+    let program = program(tool);
+    let e = process::exec(&program, args);
+    eprintln!("agb: cannot run {program}: {e}");
+    // As a shell reports it: not found, or found but not runnable.
+    Outcome::Built(if e.kind() == io::ErrorKind::NotFound { 127 } else { 126 })
 }
 
 /// Step 4. Who the slot was synced for is removed before anything changes and written back only
@@ -79,11 +104,10 @@ fn usage(message: &str) -> Outcome {
     Outcome::Usage
 }
 
-fn prepare(argv: &[String]) -> Result<(Context, Request), Outcome> {
-    let mut request = args::request(argv).map_err(|m| usage(&m))?;
+fn prepare(mut request: SlotBuild) -> Result<(Context, SlotBuild), Outcome> {
     let dropped = match &request {
-        Request::Xcodebuild(inv) => &inv.dropped,
-        Request::Cargo(inv) => &inv.dropped,
+        SlotBuild::Xcodebuild(inv) => &inv.dropped,
+        SlotBuild::Cargo(inv) => &inv.dropped,
     };
     for d in dropped {
         eprintln!("{}", report::dropped_line(d));
@@ -102,8 +126,8 @@ fn prepare(argv: &[String]) -> Result<(Context, Request), Outcome> {
     let output = project::output(&worktree);
     let to_slot = |p: &str| in_slot(p, &cwd, &worktree, &output.dir, &paths.source);
     let moved = match &mut request {
-        Request::Xcodebuild(inv) => args::relocate(&mut inv.args, to_slot),
-        Request::Cargo(inv) => cargo_args::relocate(&mut inv.args, to_slot),
+        SlotBuild::Xcodebuild(inv) => args::relocate(&mut inv.args, to_slot),
+        SlotBuild::Cargo(inv) => cargo_args::relocate(&mut inv.args, to_slot),
     };
     for (flag, from, to) in moved {
         if Path::new(&to).starts_with(&paths.source) {

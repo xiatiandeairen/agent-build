@@ -140,7 +140,7 @@ agb: failed slot=app-c1147f35 sync=0.0s build=1.8s cache hit=0 miss=4 errors=1 w
 - 失败的测试打印成 `agb: test failed: <测试>: <信息>`。没满足设定前提的 target 打印成 `agb: precondition P4 not met: …`。
 - 编译成功但 Xcode 记了错误的（通常是构建脚本打印了 `error:` 却以 0 退出），打印成 `agb: error that did not fail the build: …`，不计入 `errors=`。
 - 编译失败又没留下 result bundle 时（比如工程读不了），改为打印原始输出的最后 30 行。
-- `-showBuildSettings`、`-list`、`-resolvePackageDependencies` 这类只打印信息的命令，原样显示 xcodebuild 的输出。
+- 任何 `xcodebuild`、`cargo` 命令前都可以加 `agb`。不在槽里编的调用（`-list`、`-showBuildSettings`、`-version`、`-exportArchive`、`-create-xcframework`、`-resolvePackageDependencies`、只有 `clean` 的，以及 cargo 的 `fmt`、`add`、`update`、`clippy --fix`、`clean` 等）先打一行 `agb: not a slot build; running as is: …`，然后和不加 agb 一样执行：在当前目录，参数、环境、输出、退出码都是工具自己的。
 
 ### 产物在哪
 
@@ -156,7 +156,7 @@ agb: failed slot=app-c1147f35 sync=0.0s build=1.8s cache hit=0 miss=4 errors=1 w
 | 退出码 | 含义 | 下一步 |
 | --- | --- | --- |
 | xcodebuild 或 cargo 自己的（0、65 等） | 编译跑了，这是它的结果 | 读汇总行上面的错误，或日志 |
-| 64 | 用法错误（和 xcodebuild 自己参数错误时一样） | 改调用；cargo 中 agb 拒绝的命令，直接用 cargo 运行 |
+| 64 | 用法错误（和 xcodebuild 自己参数错误时一样） | 改调用 |
 | 125 | 同步到槽失败，没有编译 | 读报错，通常是 worktree 里的 git 或磁盘问题 |
 | 128 + 信号值 | 编译被终止 | 重新运行 |
 
@@ -177,7 +177,7 @@ agb: ok slot=crate-b481e086 sync=0.1s build=1.3s units fresh=0 rebuilt=4 errors=
 ```
 
 - Cargo 在槽里运行，用槽里的 `target/`，所以 Cargo 自己的增量编译能从一个 worktree 延续到下一个。
-- 支持：`build`、`check`、`test`、`bench`、`run`、`doc`、`clippy`、`rustc`、`clean`。会改文件的（`fmt`、`fix`、`add`、`update`）、安装、发布和只查询的命令会以退出码 64 拒绝，这些请直接用 cargo 运行。
+- 在槽里编：`build`、`check`、`test`、`bench`、`run`、`doc`、`clippy`、`rustc`。其余（`fmt`、`fix`、`clippy --fix`、`add`、`update`、`clean`、安装、发布、查询）在 worktree 里原样执行：`fmt` 改的是 worktree 里的文件，`clean` 不会把共用的槽清冷。
 - `--target-dir`、`--message-format` 和 `CARGO_TARGET_DIR` 由 agb 决定，会被去掉并给出提示。
 - rustc 不经过 sccache 这类 wrapper 运行：rustc wrapper 相关的环境变量被置空，这也会覆盖 Cargo 配置里的 `build.rustc-wrapper`。wrapper 的缓存键可能漏掉影响结果的输入，复用只交给 Cargo 自己判断。
 - `build` 或 `rustc` 之后，你要的那些 package 的产物（`.a`、`.dylib`、可执行文件）会按 target 目录里的同样路径拷到 `.agents/agent-build/output/target/`，如 `.agents/agent-build/output/target/aarch64-apple-ios/release/libcore_ffi.a`，cargo 之后的打包步骤（bindings、`lipo`、xcframework）从这里读。
