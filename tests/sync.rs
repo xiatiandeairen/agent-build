@@ -17,6 +17,25 @@ fn outside_a_git_repository_it_refuses_and_creates_nothing() {
     assert!(!w.cache().join("slots").exists());
 }
 
+// A1.9
+#[test]
+fn in_a_directory_a_repository_only_encloses_it_refuses_and_creates_nothing() {
+    let w = World::new("enclosed");
+    // A home directory kept in git: it tracks its dotfiles, not the project kept out of git below it.
+    let home = repo(&w.path("dotfiles"));
+    write(&home.join("Downloads/big.bin"), "not part of any project\n");
+    let project = home.join("proj");
+    write(&project.join("App/Main.swift"), "let m = 1\n");
+    let r = w.build(&project, &[]);
+    assert_eq!(r.code(), 64, "{}", r.all());
+    assert!(r.stderr().contains("does not track any file"), "{}", r.all());
+    assert!(!w.cache().join("slots").exists(), "no slot is made for the enclosing repository");
+    assert!(!home.join(".agents").exists(), "nothing is written into the enclosing repository");
+
+    // A directory the same repository tracks still builds, from the root or below it.
+    assert_eq!(w.build(&home.join("App"), &[]).code(), 0);
+}
+
 // A2
 #[test]
 fn only_files_that_changed_are_rewritten_and_worktrees_share_the_slot() -> TestResult {

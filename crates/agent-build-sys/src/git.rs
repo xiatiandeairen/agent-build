@@ -155,6 +155,13 @@ pub fn gitlinks(dir: &Path) -> io::Result<Vec<String>> {
         .collect())
 }
 
+/// True when git tracks at least one file in the caller's `dir` or below it: `dir` is part of what
+/// the repository holds, not an untracked directory that only sits inside it (a project kept out
+/// of git under a home directory that is a repository of dotfiles).
+pub fn tracks_any(dir: &Path) -> bool {
+    git(At::Caller(dir), &["ls-files", "--error-unmatch", "--", "."], None).is_ok()
+}
+
 /// True when the caller's `dir` is the root of its own checkout (an initialised submodule), not a plain directory.
 pub fn is_own_checkout(dir: &Path) -> bool {
     dir.join(".git").exists() && toplevel(dir).ok() == dir.canonicalize().ok()
