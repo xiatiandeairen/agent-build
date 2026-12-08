@@ -73,7 +73,11 @@ fn a_successful_build_reports_cache_counters_misses_and_phases() {
     );
 
     let p4 = w.build(&a, &[bundle("p4")]);
-    assert!(p4.stderr().contains("agb: uncached Swift: App (explicit modules off) — set SWIFT_ENABLE_EXPLICIT_MODULES=YES"), "{}", p4.all());
+    assert!(
+        p4.stderr().contains("agb: uncached Swift: App (explicit modules off) — set SWIFT_ENABLE_EXPLICIT_MODULES=YES"),
+        "{}",
+        p4.all()
+    );
 }
 
 // A7.10
