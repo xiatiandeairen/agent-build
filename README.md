@@ -70,7 +70,7 @@ agb only changes where and how a build runs. It does not decide how many builds 
 - **Exact sync.** Each run copies the worktree's exact state into the slot, uncommitted changes included, and rewrites only files whose content changed, so unchanged files keep their timestamps and stay built.
 - **Correct by design.** A result is reused only when every input that affects it is the same. agb does not paper over a project that breaks a [precondition](#preconditions); it names the broken one.
 - **Short, agent-readable report.** Compiler-format errors that point into your worktree, `agb: test failed:` lines and one `agb: ok` / `agb: failed` summary.
-- **Outputs stay with the worktree.** Products, result bundle, archive and log land in the worktree's `.agents/build/output/`; another worktree's build never touches them.
+- **Outputs stay with the worktree.** Products, result bundle, archive and log land in the worktree's `.agents/agent-build/output/`; another worktree's build never touches them.
 - **Xcode and Rust.** `agb cargo` gives Cargo projects the same slot, sync, lock and output.
 - **Nothing extra to run.** No daemon and no third-party crates; slots live in a cache directory you can delete at any time.
 
@@ -128,12 +128,12 @@ While the build runs, its output goes to a log; the terminal shows one line with
 
 ```console
 $ agb xcodebuild build -scheme App -destination 'generic/platform=iOS Simulator'
-agb: building in slot app-c1147f35; xcodebuild's full output: …/app-feature/.agents/build/output/build.log
+agb: building in slot app-c1147f35; xcodebuild's full output: …/app-feature/.agents/agent-build/output/build.log
 …/app-feature/App/App.swift:6:37: error: Type 'Greeting' has no member 'title'
 agb: phases resolve=0.0s graph=0.0s plan=0.0s execute=1.0s
 agb: top misses: App 4
-agb: results=…/app-feature/.agents/build/output/result.xcresult
-agb: failed slot=app-c1147f35 sync=0.0s build=1.8s cache hit=0 miss=4 errors=1 warnings=0 log=…/app-feature/.agents/build/output/build.log
+agb: results=…/app-feature/.agents/agent-build/output/result.xcresult
+agb: failed slot=app-c1147f35 sync=0.0s build=1.8s cache hit=0 miss=4 errors=1 warnings=0 log=…/app-feature/.agents/agent-build/output/build.log
 ```
 
 - Errors are printed the way compilers print them, with worktree paths, so editors and agents can jump to them. Warnings are counted; the full list is in the result bundle and the log.
@@ -144,7 +144,7 @@ agb: failed slot=app-c1147f35 sync=0.0s build=1.8s cache hit=0 miss=4 errors=1 w
 
 ### Where outputs go
 
-A successful build also prints `products=<path>`, and `archive` prints `archive=<path>.xcarchive`. Everything a run hands you is in the worktree's `.agents/build/output/`: products, result bundle, archive and `build.log`. The directory ignores itself in git. Another worktree's build never changes it; this worktree's next build of the same kind replaces it, so copy what you keep.
+A successful build also prints `products=<path>`, and `archive` prints `archive=<path>.xcarchive`. Everything a run hands you is in the worktree's `.agents/agent-build/output/`: products, result bundle, archive and `build.log`. The directory ignores itself in git. Another worktree's build never changes it; this worktree's next build of the same kind replaces it, so copy what you keep.
 
 agb owns the output locations:
 
@@ -170,17 +170,17 @@ The same slot, sync, lock and output serve Cargo projects:
 
 ```console
 $ agb cargo build
-agb: building in slot crate-b481e086; cargo's full output: …/crate/.agents/build/output/build.log
+agb: building in slot crate-b481e086; cargo's full output: …/crate/.agents/agent-build/output/build.log
 agb: rebuilt: sample-core, sample-ffi
-agb: products=…/crate/.agents/build/output/target (replaced by this worktree's next agb build; copy what you keep)
-agb: ok slot=crate-b481e086 sync=0.1s build=1.3s units fresh=0 rebuilt=4 errors=0 warnings=0 log=…/crate/.agents/build/output/build.log
+agb: products=…/crate/.agents/agent-build/output/target (replaced by this worktree's next agb build; copy what you keep)
+agb: ok slot=crate-b481e086 sync=0.1s build=1.3s units fresh=0 rebuilt=4 errors=0 warnings=0 log=…/crate/.agents/agent-build/output/build.log
 ```
 
 - Cargo runs in the slot with the slot's `target/`, so Cargo's own incremental build carries over from one worktree to the next.
 - Accepted: `build`, `check`, `test`, `bench`, `run`, `doc`, `clippy`, `rustc`, `clean`. Commands that change files (`fmt`, `fix`, `add`, `update`), install, publish or only query are refused with exit code 64; run cargo directly for those.
 - `--target-dir`, `--message-format` and `CARGO_TARGET_DIR` are owned by agb and dropped with a notice.
 - rustc runs without a wrapper such as sccache: the rustc wrapper variables are set empty, which also overrides `build.rustc-wrapper` in Cargo's config. A wrapper's cache key can miss inputs that change the result; reuse is decided by Cargo alone.
-- After `build` or `rustc`, the products of the packages you asked for (`.a`, `.dylib`, programs) are copied to `.agents/build/output/target/` at the same paths as in a target directory, e.g. `.agents/build/output/target/aarch64-apple-ios/release/libcore_ffi.a`, so packaging steps after cargo (bindings, `lipo`, xcframeworks) read them there.
+- After `build` or `rustc`, the products of the packages you asked for (`.a`, `.dylib`, programs) are copied to `.agents/agent-build/output/target/` at the same paths as in a target directory, e.g. `.agents/agent-build/output/target/aarch64-apple-ios/release/libcore_ffi.a`, so packaging steps after cargo (bindings, `lipo`, xcframeworks) read them there.
 - Errors print as `path:line:column: error: message`; rustc's full text is in the log.
 - Preconditions beyond P3, P5 and P8: the build depends only on the sources, `Cargo.lock`, the toolchain and the inputs build scripts declare (`rerun-if-changed`, `rerun-if-env-changed`).
 
@@ -197,7 +197,7 @@ agent-build is fast and correct when these hold; it does not fix a project that 
 | P5 | Build scripts do not rewrite tracked files | Correct but slower; the files are reported |
 | P6 | Build tools such as macro plugins are reproducible | Correct but slower; see the self-check below |
 | P7 | The cache is shared on one machine only | — |
-| P8 | A clean checkout builds with plain `xcodebuild` from any directory; git-ignored files the build needs are declared in `.agents/build/config.yaml` | The build fails; when the error mentions the missing ignored file's path, agb names it and says how to declare it |
+| P8 | A clean checkout builds with plain `xcodebuild` from any directory; git-ignored files the build needs are declared in `.agents/agent-build/config.yaml` | The build fails; when the error mentions the missing ignored file's path, agb names it and says how to declare it |
 
 P6 self-check: delete only the built macro plugin in the slot's DerivedData and build again. If the hit count drops, the plugin binary is not reproducible.
 
@@ -211,7 +211,7 @@ cache_limit: 20G   # default; binary units, 1G = 1024³ bytes
 
 Xcode does not enforce this limit, so agb clears a project's cache when a build leaves it over `cache_limit`; the next build refills it.
 
-A project whose build needs git-ignored files (generated code, `Pods/`, a built xcframework) lists them in `.agents/build/config.yaml` at the repository root, committed with the project. They are then synced like tracked files:
+A project whose build needs git-ignored files (generated code, `Pods/`, a built xcframework) lists them in `.agents/agent-build/config.yaml` at the repository root, committed with the project. They are then synced like tracked files:
 
 ```yaml
 ignored_inputs:
@@ -231,7 +231,7 @@ flowchart LR
     Q --> L
     L -- yes --> B["xcodebuild or cargo in the slot<br/>fixed path · DerivedData or target/<br/>compilation cache"]
     B --> R["report: errors with worktree paths,<br/>failed tests, one summary line"]
-    B --> O["worktree's .agents/build/output/<br/>products · result bundle · log"]
+    B --> O["worktree's .agents/agent-build/output/<br/>products · result bundle · log"]
 ```
 
 - Each project gets one build slot at a fixed path: a git clone plus a persistent DerivedData (or Cargo `target/`). Because the path never changes, the incremental build carries over from one worktree to the next.
@@ -246,7 +246,7 @@ agb only runs what you ask it to, plus the plumbing to put it in the slot:
 - `xcodebuild` or `cargo`, with your arguments, in the slot. For xcodebuild it adds `-derivedDataPath`, `-resultBundlePath` and the `COMPILATION_CACHE_*` build settings that turn on the compilation cache.
 - `git`, on your worktree and the slot only: read-only queries (`rev-parse`, `status`, `ls-files`, `cat-file`, `config --get remote.origin.url`), and in the slot `clone`, `fetch` and `checkout` from your local worktree. Hooks are disabled for these calls.
 - `xcrun xcresulttool`, read-only, to read the result bundle after an xcodebuild run.
-- `cp`, to copy products out of the slot into `.agents/build/output/`.
+- `cp`, to copy products out of the slot into `.agents/agent-build/output/`.
 
 ## Privacy
 
@@ -275,13 +275,13 @@ Yes. Builds of the same project take turns in its slot; different projects build
 <details>
 <summary><b>My build needs a generated file that git ignores. Why does it fail in the slot?</b></summary>
 
-The slot gets the worktree's files, uncommitted changes included, except the ones git ignores. List the ignored inputs in `.agents/build/config.yaml` (see [Configuration](#configuration)); when the error mentions the missing file's path, agb tells you which one it is.
+The slot gets the worktree's files, uncommitted changes included, except the ones git ignores. List the ignored inputs in `.agents/agent-build/config.yaml` (see [Configuration](#configuration)); when the error mentions the missing file's path, agb tells you which one it is.
 </details>
 
 <details>
 <summary><b>Where did my <code>-derivedDataPath</code> go?</b></summary>
 
-Output locations are owned by agb: the flag is dropped with a notice, and everything a run hands you is in the worktree's `.agents/build/output/`.
+Output locations are owned by agb: the flag is dropped with a notice, and everything a run hands you is in the worktree's `.agents/agent-build/output/`.
 </details>
 
 <details>

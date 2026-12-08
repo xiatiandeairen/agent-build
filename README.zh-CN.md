@@ -70,7 +70,7 @@ agb 只管编译在哪里跑、怎么跑，不管整台机器同时跑几个编�
 - **精确同步。** 每次把 worktree 的确切状态（含未提交的改动）同步进槽，只重写内容变了的文件，没变的文件保留时间戳，不会被重新编译。
 - **以正确为前提。** 只有影响结果的输入全都一样时才复用。工程不满足某条[设定前提](#设定前提)时，agb 不替它兜底，而是指出是哪一条。
 - **短、agent 读得懂的报告。** 指向你 worktree 的编译器格式错误、`agb: test failed:` 行，以及一行 `agb: ok` / `agb: failed` 汇总。
-- **产物留在 worktree 里。** 产物、result bundle、archive 和日志都在该 worktree 的 `.agents/build/output/`，别的 worktree 编译不会碰它。
+- **产物留在 worktree 里。** 产物、result bundle、archive 和日志都在该 worktree 的 `.agents/agent-build/output/`，别的 worktree 编译不会碰它。
 - **Xcode 和 Rust 都支持。** `agb cargo` 让 Cargo 项目用上同样的槽、同步、锁和输出。
 - **不用额外运行任何东西。** 没有常驻进程，不用第三方 crate；槽放在缓存目录里，随时可以删。
 
@@ -128,12 +128,12 @@ agb cargo build --release                   # Rust，见下文
 
 ```console
 $ agb xcodebuild build -scheme App -destination 'generic/platform=iOS Simulator'
-agb: building in slot app-c1147f35; xcodebuild's full output: …/app-feature/.agents/build/output/build.log
+agb: building in slot app-c1147f35; xcodebuild's full output: …/app-feature/.agents/agent-build/output/build.log
 …/app-feature/App/App.swift:6:37: error: Type 'Greeting' has no member 'title'
 agb: phases resolve=0.0s graph=0.0s plan=0.0s execute=1.0s
 agb: top misses: App 4
-agb: results=…/app-feature/.agents/build/output/result.xcresult
-agb: failed slot=app-c1147f35 sync=0.0s build=1.8s cache hit=0 miss=4 errors=1 warnings=0 log=…/app-feature/.agents/build/output/build.log
+agb: results=…/app-feature/.agents/agent-build/output/result.xcresult
+agb: failed slot=app-c1147f35 sync=0.0s build=1.8s cache hit=0 miss=4 errors=1 warnings=0 log=…/app-feature/.agents/agent-build/output/build.log
 ```
 
 - 错误按编译器的格式打印，带 worktree 路径，编辑器和 agent 能直接跳过去。警告只计数，完整列表在 result bundle 和日志里。
@@ -144,7 +144,7 @@ agb: failed slot=app-c1147f35 sync=0.0s build=1.8s cache hit=0 miss=4 errors=1 w
 
 ### 产物在哪
 
-编译成功还会打印 `products=<路径>`，`archive` 会打印 `archive=<路径>.xcarchive`。一次运行交给你的东西都在该 worktree 的 `.agents/build/output/`：产物、result bundle、archive 和 `build.log`。这个目录自带 git 忽略。别的 worktree 编译不会改它；这个 worktree 下一次同类编译会替换它，要留的先拷走。
+编译成功还会打印 `products=<路径>`，`archive` 会打印 `archive=<路径>.xcarchive`。一次运行交给你的东西都在该 worktree 的 `.agents/agent-build/output/`：产物、result bundle、archive 和 `build.log`。这个目录自带 git 忽略。别的 worktree 编译不会改它；这个 worktree 下一次同类编译会替换它，要留的先拷走。
 
 产物位置由 agb 决定：
 
@@ -170,17 +170,17 @@ agb: failed slot=app-c1147f35 sync=0.0s build=1.8s cache hit=0 miss=4 errors=1 w
 
 ```console
 $ agb cargo build
-agb: building in slot crate-b481e086; cargo's full output: …/crate/.agents/build/output/build.log
+agb: building in slot crate-b481e086; cargo's full output: …/crate/.agents/agent-build/output/build.log
 agb: rebuilt: sample-core, sample-ffi
-agb: products=…/crate/.agents/build/output/target (replaced by this worktree's next agb build; copy what you keep)
-agb: ok slot=crate-b481e086 sync=0.1s build=1.3s units fresh=0 rebuilt=4 errors=0 warnings=0 log=…/crate/.agents/build/output/build.log
+agb: products=…/crate/.agents/agent-build/output/target (replaced by this worktree's next agb build; copy what you keep)
+agb: ok slot=crate-b481e086 sync=0.1s build=1.3s units fresh=0 rebuilt=4 errors=0 warnings=0 log=…/crate/.agents/agent-build/output/build.log
 ```
 
 - Cargo 在槽里运行，用槽里的 `target/`，所以 Cargo 自己的增量编译能从一个 worktree 延续到下一个。
 - 支持：`build`、`check`、`test`、`bench`、`run`、`doc`、`clippy`、`rustc`、`clean`。会改文件的（`fmt`、`fix`、`add`、`update`）、安装、发布和只查询的命令会以退出码 64 拒绝，这些请直接用 cargo 运行。
 - `--target-dir`、`--message-format` 和 `CARGO_TARGET_DIR` 由 agb 决定，会被去掉并给出提示。
 - rustc 不经过 sccache 这类 wrapper 运行：rustc wrapper 相关的环境变量被置空，这也会覆盖 Cargo 配置里的 `build.rustc-wrapper`。wrapper 的缓存键可能漏掉影响结果的输入，复用只交给 Cargo 自己判断。
-- `build` 或 `rustc` 之后，你要的那些 package 的产物（`.a`、`.dylib`、可执行文件）会按 target 目录里的同样路径拷到 `.agents/build/output/target/`，如 `.agents/build/output/target/aarch64-apple-ios/release/libcore_ffi.a`，cargo 之后的打包步骤（bindings、`lipo`、xcframework）从这里读。
+- `build` 或 `rustc` 之后，你要的那些 package 的产物（`.a`、`.dylib`、可执行文件）会按 target 目录里的同样路径拷到 `.agents/agent-build/output/target/`，如 `.agents/agent-build/output/target/aarch64-apple-ios/release/libcore_ffi.a`，cargo 之后的打包步骤（bindings、`lipo`、xcframework）从这里读。
 - 错误打印成 `路径:行:列: error: 信息`，rustc 的完整文字在日志里。
 - 除 P3、P5、P8 外的设定前提：编译只取决于源码、`Cargo.lock`、工具链，以及构建脚本声明的输入（`rerun-if-changed`、`rerun-if-env-changed`）。
 
@@ -197,7 +197,7 @@ agb: ok slot=crate-b481e086 sync=0.1s build=1.3s units fresh=0 rebuilt=4 errors=
 | P5 | 构建脚本不改写被 git 跟踪的文件 | 结果正确但更慢；报告被改写的文件 |
 | P6 | 宏插件这类构建工具编出来的结果可复现 | 结果正确但更慢；见下方自检 |
 | P7 | 缓存只在单机内共享 | — |
-| P8 | 从干净的检出、在任意目录下直接运行 `xcodebuild` 就能编过；编译需要的被 git 忽略的文件在 `.agents/build/config.yaml` 里声明 | 编译失败；错误里带着缺失文件的路径时，agb 指出是哪个被忽略的文件、该怎么声明 |
+| P8 | 从干净的检出、在任意目录下直接运行 `xcodebuild` 就能编过；编译需要的被 git 忽略的文件在 `.agents/agent-build/config.yaml` 里声明 | 编译失败；错误里带着缺失文件的路径时，agb 指出是哪个被忽略的文件、该怎么声明 |
 
 P6 自检：只删掉槽里 DerivedData 中编好的宏插件，再编一次。命中数下降，说明插件二进制不可复现。
 
@@ -211,7 +211,7 @@ cache_limit: 20G   # 默认值；二进制单位，1G = 1024³ 字节
 
 Xcode 不会执行这个上限，所以一次编译后缓存超过 `cache_limit` 时，agb 会清空这个项目的缓存，下一次编译重新填满。
 
-编译需要被 git 忽略的文件（生成代码、`Pods/`、编好的 xcframework）的项目，在仓库根目录的 `.agents/build/config.yaml` 里列出它们，随项目一起提交。之后它们和被跟踪的文件一样同步：
+编译需要被 git 忽略的文件（生成代码、`Pods/`、编好的 xcframework）的项目，在仓库根目录的 `.agents/agent-build/config.yaml` 里列出它们，随项目一起提交。之后它们和被跟踪的文件一样同步：
 
 ```yaml
 ignored_inputs:
@@ -231,7 +231,7 @@ flowchart LR
     Q --> L
     L -- 是 --> B["在槽里运行 xcodebuild 或 cargo<br/>固定路径 · DerivedData 或 target/<br/>编译缓存"]
     B --> R["报告：带 worktree 路径的错误、<br/>失败的测试、一行汇总"]
-    B --> O["worktree 的 .agents/build/output/<br/>产物 · result bundle · 日志"]
+    B --> O["worktree 的 .agents/agent-build/output/<br/>产物 · result bundle · 日志"]
 ```
 
 - 每个项目一个固定路径的编译槽：一份 git clone，加一个常驻的 DerivedData（或 Cargo 的 `target/`）。路径不变，增量编译就能从一个 worktree 延续到下一个。
@@ -246,7 +246,7 @@ agb 只运行你要它运行的，加上把它放进槽里所需的步骤：
 - `xcodebuild` 或 `cargo`，带你的参数，在槽里运行。对 xcodebuild，它会加上 `-derivedDataPath`、`-resultBundlePath` 和打开编译缓存的 `COMPILATION_CACHE_*` 构建设置。
 - `git`，只作用于你的 worktree 和槽：只读查询（`rev-parse`、`status`、`ls-files`、`cat-file`、`config --get remote.origin.url`），以及在槽里从你本地的 worktree `clone`、`fetch`、`checkout`。这些调用都关掉了 hook。
 - `xcrun xcresulttool`，只读，在 xcodebuild 跑完后读 result bundle。
-- `cp`，把产物从槽里拷到 `.agents/build/output/`。
+- `cp`，把产物从槽里拷到 `.agents/agent-build/output/`。
 
 ## 隐私
 
@@ -275,13 +275,13 @@ agb 只在本机运行，不发送遥测，自己不发起任何网络连接；�
 <details>
 <summary><b>我的编译需要一个被 git 忽略的生成文件，为什么在槽里会失败？</b></summary>
 
-槽里有 worktree 的文件（含未提交的改动），但没有被 git 忽略的文件。在 `.agents/build/config.yaml` 里列出这些被忽略的输入（见[配置](#配置)）；错误里带着缺失文件的路径时，agb 会告诉你是哪一个。
+槽里有 worktree 的文件（含未提交的改动），但没有被 git 忽略的文件。在 `.agents/agent-build/config.yaml` 里列出这些被忽略的输入（见[配置](#配置)）；错误里带着缺失文件的路径时，agb 会告诉你是哪一个。
 </details>
 
 <details>
 <summary><b>我传的 <code>-derivedDataPath</code> 去哪了？</b></summary>
 
-产物位置由 agb 决定：这个参数会被去掉并给出提示，一次运行交给你的东西都在该 worktree 的 `.agents/build/output/`。
+产物位置由 agb 决定：这个参数会被去掉并给出提示，一次运行交给你的东西都在该 worktree 的 `.agents/agent-build/output/`。
 </details>
 
 <details>

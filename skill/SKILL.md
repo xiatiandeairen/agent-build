@@ -25,7 +25,7 @@ agb 把当前 worktree 的内容同步进这个项目固定路径的槽（一份
 
 1. 在 worktree 或它的子目录里，照平时的参数在 `xcodebuild` 或 `cargo` 前面加 `agb`。输出位置参数不用传，传了会被丢掉并提示：xcodebuild 的 `-derivedDataPath`、`-archivePath`、`-resultBundlePath`、`-clonedSourcePackagesDirPath`，cargo 的 `--target-dir`、`--message-format`（`CARGO_TARGET_DIR` 也不起作用）。完成判据：拿到退出码。
 2. 按「输出和退出码」处理 stderr 里的行：先看编译器格式的错误和 `agb: test failed:`，再看最后一行汇总。`cargo run`、`bench` 的程序输出原样在 stdout。完成判据：汇总行是 `agb: ok`；或每个错误、每个失败的测试都已在 worktree 里修掉并重新编过。
-3. 要用产物时，从 `agb: products=`、`agb: archive=` 给的路径取。它们在这个 worktree 的 `.agents/build/output/` 下（xcodebuild 在 `Products/`；cargo 在 `target/`，路径与 target 目录里相同，如 `target/debug/libfoo.a`），只会被这个 worktree 下一次产出同类东西的运行替换；要长期留的复制出来。cargo 只有 `build`、`rustc` 交产物，只交本项目的库和程序（`.a`、`.dylib`、可执行文件），`check`、`test` 不动上次的产物。完成判据：拿到了要用的产物路径。
+3. 要用产物时，从 `agb: products=`、`agb: archive=` 给的路径取。它们在这个 worktree 的 `.agents/agent-build/output/` 下（xcodebuild 在 `Products/`；cargo 在 `target/`，路径与 target 目录里相同，如 `target/debug/libfoo.a`），只会被这个 worktree 下一次产出同类东西的运行替换；要长期留的复制出来。cargo 只有 `build`、`rustc` 交产物，只交本项目的库和程序（`.a`、`.dylib`、可执行文件），`check`、`test` 不动上次的产物。完成判据：拿到了要用的产物路径。
 
 改代码只在 worktree 里改：槽每次运行都会被同步成 worktree 的样子，在槽里改的东西下一次就没了。
 
@@ -43,7 +43,7 @@ xcodebuild、cargo 的完整输出写进日志，终端只有 agb 整理过的�
 | `agb: building in slot ...; xcodebuild's full output: <日志>`（cargo 是 `cargo's full output`） | 开始编译 | 想看进度就 `tail -f` 这个日志 |
 | `agb: rebuilt: <包>, ...` | cargo：这次重编了本项目哪些包 | 时间花在这些包上；同一提交在别的 worktree 编过时应当没有这行 |
 | `agb: phases resolve=… graph=… plan=… execute=…` | xcodebuild：各阶段耗时 | 要提速时按 [speed.md](speed.md) 解读 |
-| `agb: precondition P4/P5/P8 not met: ...` | 工程不满足某条前提，后面点名 target 或文件 | P8 会让编译失败，按行内提示在仓库根的 `.agents/build/config.yaml` 的 `ignored_inputs` 里声明（这个文件提交进仓库）；P4、P5 只是变慢，按 [speed.md](speed.md) 处理 |
+| `agb: precondition P4/P5/P8 not met: ...` | 工程不满足某条前提，后面点名 target 或文件 | P8 会让编译失败，按行内提示在仓库根的 `.agents/agent-build/config.yaml` 的 `ignored_inputs` 里声明（这个文件提交进仓库）；P4、P5 只是变慢，按 [speed.md](speed.md) 处理 |
 | `agb: top misses: <target> <次数>, ...` | xcodebuild：缓存未命中最多的 target | 首次编译或改了这些 target 时属正常；切回编过的提交仍很多时，按 [speed.md](speed.md) 查 |
 | `agb: ignored -derivedDataPath ...`、`agb: ignored --target-dir ...` 等 | 输出位置参数被丢掉 | 无需处理 |
 | `agb: -workspace <路径> is in the worktree; building the slot's copy ...`（cargo 是 `--manifest-path`） | worktree 里的绝对路径改指向槽里的同一份 | 无需处理 |
