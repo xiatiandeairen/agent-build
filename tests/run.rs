@@ -125,15 +125,17 @@ fn a_failed_sync_exits_125_without_building_and_the_next_run_recovers() -> TestR
     let count = w.path("count");
     let env = [("FAKE_COUNT", count.to_string_lossy().into_owned())];
     assert_eq!(w.build(&a, &env).code(), 0);
-    let slot_app = w.slot_src().join("App");
-    let chmod = |mode: &str| Command::new("chmod").args(["-R", mode]).arg(&slot_app).status().map(|s| s.success());
-    assert!(chmod("a-w")?);
-    write(&a.join("App/A.swift"), "let a = 2\n");
+    // A file of the worktree's that cannot be read: making the slot again does not help either.
+    let unreadable = a.join("App/A.swift");
+    write(&unreadable, "let a = 2\n");
+    let chmod = |mode: &str| Command::new("chmod").arg(mode).arg(&unreadable).status().map(|s| s.success());
+    assert!(chmod("a-r")?);
     let r = w.build(&a, &env);
     assert_eq!(r.code(), 125, "{}", r.all());
+    assert!(r.stderr().contains("making it again"), "the slot was not made again first: {}", r.all());
     assert!(r.stderr().contains("sync failed, nothing was built"), "{}", r.all());
     assert_eq!(fs::read_to_string(&count)?.lines().count(), 1, "xcodebuild ran although sync failed");
-    assert!(chmod("u+w")?);
+    assert!(chmod("u+r")?);
     assert_eq!(w.build(&a, &env).code(), 0);
     assert_eq!(fs::read_to_string(w.slot_src().join("App/A.swift"))?, "let a = 2\n");
     Ok(())

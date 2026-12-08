@@ -19,6 +19,7 @@ use std::path::Path;
 /// Returns how many files were written. With `clear`, the slot has changed hands: git-ignored files
 /// not among these declared paths are removed, in each submodule too (`switch`).
 pub fn sync(worktree: &Path, slot: &Path, clear: Option<&[String]>) -> io::Result<usize> {
+    remove_stale_locks(&slot.join(".git"))?;
     let want = git::head(worktree)?;
     // Whether the slot is usable is not checked beforehand: reading its HEAD from `<slot>/.git` fails
     // for a missing, half-made or broken slot, which is then made again (git.rs says why it is
@@ -106,19 +107,65 @@ fn submodule(src: &Path, dst: &Path, clear: Option<&[String]>) -> io::Result<usi
         return sync(src, dst, clear);
     }
     if dst.join(".git").exists() {
-        fs::remove_dir_all(dst)?;
+        remove(dst)?;
         fs::create_dir_all(dst)?;
     }
     Ok(0)
 }
 
+/// Lock files a killed git left in the slot's git directory (`index.lock`, `HEAD.lock`, under
+/// `refs/` ...): git removes its own unless it was killed outright, and stops at a leftover one for
+/// good. The slot is locked and every process it started holds that lock (lock.rs), so no git is
+/// working here and any such file is stale; GitLab Runner removes the same before each fetch.
+/// `objects/` is skipped: git keeps no lock files there and it is the largest part.
+fn remove_stale_locks(dir: &Path) -> io::Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            if entry.file_name() != "objects" {
+                remove_stale_locks(&path)?;
+            }
+        } else if path.extension().is_some_and(|x| x == "lock") {
+            fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn remove(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
-        Ok(m) if m.is_dir() => fs::remove_dir_all(path),
+        // A read-only directory inside (a tool's own cache, say) stops the removal: made writable
+        // first, as `chmod -R u+w` before `rm -rf`, or the slot could never be cleared or made again.
+        Ok(m) if m.is_dir() => fs::remove_dir_all(path).or_else(|e| {
+            if e.kind() != io::ErrorKind::PermissionDenied {
+                return Err(e);
+            }
+            make_writable(path)?;
+            fs::remove_dir_all(path)
+        }),
         Ok(_) => fs::remove_file(path),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
     }
+}
+
+/// Gives the owner write access to `dir` and every directory under it (what removing entries needs).
+fn make_writable(dir: &Path) -> io::Result<()> {
+    let mode = fs::symlink_metadata(dir)?.permissions().mode();
+    fs::set_permissions(dir, fs::Permissions::from_mode(mode | 0o700))?;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            make_writable(&entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// Writes `dst` only when it differs from `src`. Returns whether it wrote.

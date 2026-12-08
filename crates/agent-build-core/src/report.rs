@@ -165,6 +165,11 @@ pub fn waiting_line(owner: &str) -> String {
     format!("{PREFIX} waiting for the slot: {owner}")
 }
 
+/// The slot could not be synced; it is cloned again, which makes this build a cold one.
+pub fn slot_remade_line(error: &str) -> String {
+    format!("{PREFIX} the slot could not be synced ({error}); making it again, so this build starts cold")
+}
+
 /// How a run ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {

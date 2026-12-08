@@ -1,6 +1,8 @@
 //! One build at a time per slot. The lock is a flock on a file: the kernel releases it when the
-//! last process holding the file open exits. xcodebuild inherits the file, so a killed agent-build
-//! (even kill -9) keeps the slot locked until its xcodebuild and that build's tools have exited too.
+//! last process holding the file open exits. Every process agent-build starts inherits the file (the
+//! git commands of the sync as well as xcodebuild), so a killed agent-build (even kill -9) keeps the
+//! slot locked until what it started has exited too. Holding the lock therefore means nothing else
+//! works in the slot, and a lock file git left there is stale (`sync`).
 use crate::{ffi, signals};
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -9,7 +11,8 @@ use std::path::Path;
 use std::time::Duration;
 
 pub struct SlotLock {
-    file: File,
+    /// Held open for the run: closing it is what releases the slot.
+    _file: File,
 }
 
 #[derive(Debug)]
@@ -32,7 +35,8 @@ impl SlotLock {
         loop {
             if ffi::try_lock_exclusive(file.as_raw_fd())? {
                 fs::write(owner, me)?;
-                return Ok(SlotLock { file });
+                ffi::set_inheritable(file.as_raw_fd())?;
+                return Ok(SlotLock { _file: file });
             }
             if !told {
                 let holder = fs::read_to_string(owner).unwrap_or_default(); // empty if it has not written yet
@@ -44,10 +48,5 @@ impl SlotLock {
             }
             std::thread::sleep(Duration::from_millis(200));
         }
-    }
-
-    /// Make the next spawned process (xcodebuild) inherit the lock.
-    pub fn hand_down(&self) -> io::Result<()> {
-        ffi::set_inheritable(self.file.as_raw_fd())
     }
 }
