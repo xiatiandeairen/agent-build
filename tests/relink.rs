@@ -11,7 +11,7 @@ use std::process::Command;
 use support::*;
 
 fn products(worktree: &Path) -> PathBuf {
-    worktree.join(".agents/build/output/Products")
+    worktree.join(".agents/agent-build/output/Products")
 }
 
 fn app(worktree: &Path) -> PathBuf {
