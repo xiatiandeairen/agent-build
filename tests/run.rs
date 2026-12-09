@@ -163,7 +163,11 @@ fn the_cache_limit_comes_from_the_config_and_a_bad_config_is_refused() {
         "the cache is not the project's own: {seen:?}"
     );
     let dd = seen.iter().position(|a| a == "-derivedDataPath").and_then(|i| seen.get(i + 1)).cloned().unwrap_or_default();
-    assert!(dd.contains("/xdg-cache/agent-build/slots/") && dd.ends_with("/DerivedData"), "{seen:?}");
+    let parent = Path::new(&dd).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    assert!(
+        parent.contains("/xdg-cache/agent-build/slots/") && parent.ends_with("/DerivedData"),
+        "the container's own DerivedData in the slot: {seen:?}"
+    );
     assert_eq!(&seen[seen.len() - 3..], ["build", "-scheme", "App"], "the caller's arguments come last, unchanged");
 
     write(&w.config_file(), "# smaller cache\ncache_limit: 10G\n");
@@ -223,4 +227,33 @@ fn a_project_cache_over_the_limit_is_cleared_after_the_build_without_touching_ot
     assert!(!cas_of(&big_a).exists(), "the cache over the limit is still there");
     assert!(cas_b.is_dir(), "another project's cache was removed");
     Ok(())
+}
+
+// A13.1
+#[test]
+fn a_workspace_and_a_package_built_on_its_own_get_derived_data_of_their_own() {
+    let w = World::new("containers");
+    let a = repo(&w.path("app"));
+    write(&a.join("Modules/Package.swift"), "// swift-tools-version:5.9\n");
+    commit_all(&a, "package");
+    let b = w.path("app-b");
+    git(&a, &["worktree", "add", "-q", "--detach", &b.to_string_lossy()]);
+    let dd = |cwd: &Path, args: &[&str]| {
+        let file = w.path("args");
+        let _ = fs::remove_file(&file); // from the run before
+        let r = w.run(cwd, args, &[("FAKE_ARGS", file.to_string_lossy().into_owned())]);
+        assert_eq!(r.code(), 0, "{}", r.all());
+        let seen: Vec<String> = fs::read_to_string(&file).unwrap_or_default().lines().map(String::from).collect();
+        seen.iter().position(|a| a == "-derivedDataPath").and_then(|i| seen.get(i + 1)).cloned().expect("a DerivedData")
+    };
+    let app = ["xcodebuild", "build", "-workspace", "App.xcworkspace", "-scheme", "App"];
+    let package = ["xcodebuild", "build-for-testing", "-scheme", "Modules-Package"];
+    let ws = dd(&a, &app);
+    let pkg = dd(&a.join("Modules"), &package);
+    assert_ne!(ws, pkg, "the workspace and the package share a DerivedData, so each switch undoes the other");
+    assert_eq!(Path::new(&ws).parent(), Path::new(&pkg).parent(), "both in the slot's DerivedData directory");
+    assert_eq!(dd(&b, &app), ws, "the same container from another worktree stays warm");
+    assert_eq!(dd(&b.join("Modules"), &package), pkg);
+    let from_below = ["xcodebuild", "build", "-workspace", "../App.xcworkspace", "-scheme", "App"];
+    assert_eq!(dd(&a.join("Modules"), &from_below), ws, "the container, not the directory, names it");
 }

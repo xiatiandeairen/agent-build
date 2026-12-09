@@ -241,7 +241,7 @@ flowchart LR
     B --> O["worktree's .agents/agent-build/output/<br/>products · result bundle · log"]
 ```
 
-- Each project gets one build slot at a fixed path: a git clone plus a persistent DerivedData (or Cargo `target/`). Because the path never changes, the incremental build carries over from one worktree to the next.
+- Each project gets one build slot at a fixed path: a git clone plus a persistent DerivedData for each workspace, project or package you build (or Cargo `target/`), as Xcode itself keeps them. Because the paths never change, the incremental build carries over from one worktree to the next, and building an app and then one of its packages on its own does not undo either.
 - The slot's compilation cache serves anything already compiled once, such as a branch built earlier.
 - Slots and caches live in `$XDG_CACHE_HOME/agent-build/` (default `~/.cache/agent-build/`) and can be deleted at any time; the next build is just cold again.
 - [docs/design.md](docs/design.md) (Chinese) explains the goals, the scope and why each mechanism is the way it is.

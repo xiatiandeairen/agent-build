@@ -18,8 +18,12 @@ fn app(worktree: &Path) -> PathBuf {
     products(worktree).join("Debug/App.app/App")
 }
 
+/// The products in the slot's one container DerivedData (these repositories have one container).
 fn slot_products(w: &World) -> PathBuf {
-    w.slot_src().parent().expect("slot root").join("DerivedData/Build/Products")
+    let dds = w.slot_src().parent().expect("slot root").join("DerivedData");
+    let mut dirs: Vec<PathBuf> = fs::read_dir(&dds).expect("read DerivedData").flatten().map(|e| e.path()).collect();
+    assert_eq!(dirs.len(), 1, "{dirs:?}");
+    dirs.remove(0).join("Build/Products")
 }
 
 fn says(binary: &Path) -> String {
@@ -77,7 +81,7 @@ fn the_output_loads_its_own_library_after_another_worktree_builds() -> TestResul
     assert!(signed(&products(&a).join("Debug/App.app")), "a's app is not validly signed");
     let slot_rpaths = rpaths(&slot_app);
     assert!(
-        slot_rpaths.iter().any(|p| p.ends_with("/DerivedData/Build/Products/Debug/PackageFrameworks")),
+        slot_rpaths.iter().any(|p| p.contains("/DerivedData/") && p.ends_with("/Build/Products/Debug/PackageFrameworks")),
         "the slot's own copy was changed: {slot_rpaths:?}"
     );
     assert!(!products(&a).parent().expect("output").join(".staging").exists());
@@ -242,7 +246,9 @@ fn a_device_build_is_left_as_built() -> TestResult {
     let run = w.build(&a, &env);
     assert_eq!(run.code(), 0, "{}", run.all());
     let slot_app = slot_products(&w).join("Debug-iphoneos/App.app/App");
-    assert!(rpaths(&slot_app).iter().any(|p| p.ends_with("/DerivedData/Build/Products/Debug-iphoneos/PackageFrameworks")));
+    assert!(
+        rpaths(&slot_app).iter().any(|p| p.contains("/DerivedData/") && p.ends_with("/Build/Products/Debug-iphoneos/PackageFrameworks"))
+    );
     assert_eq!(fs::read(products(&a).join("Debug-iphoneos/App.app/App"))?, fs::read(&slot_app)?, "the device build was changed");
     assert!(!slot_root(&w).join("out").exists(), "a link was made for a device build");
     assert!(!run.stderr().contains("still loads libraries from the slot"), "{}", run.all());

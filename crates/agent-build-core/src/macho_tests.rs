@@ -1,7 +1,7 @@
 //! Mach-O heads built byte by byte, laid out as ld64 writes them.
 use super::*;
 
-const SLOT: &str = "/Users/me/.cache/agent-build/slots/app-1a2b3c4d/DerivedData/Build/Products";
+const SLOT: &str = "/Users/me/.cache/agent-build/slots/app-1a2b3c4d/DerivedData/App-5e6f7a8b/Build/Products";
 const LINK: &str = "/Users/me/.cache/agent-build/slots/app-1a2b3c4d/out/0badf00d";
 
 fn command(cmd: u32, payload: &[u8]) -> Vec<u8> {

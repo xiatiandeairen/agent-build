@@ -32,7 +32,8 @@ pub struct SlotPaths {
     pub root: PathBuf,
     /// The slot's clone of the code.
     pub source: PathBuf,
-    /// The slot's DerivedData.
+    /// The DerivedData of the container this run builds (`for_container`, D11); before that, the
+    /// directory that holds one per container.
     pub derived_data: PathBuf,
     /// The project's own compilation cache; cleared after a build that left it over `cache_limit`.
     pub compilation_cache: PathBuf,
@@ -46,7 +47,7 @@ pub struct SlotPaths {
     pub ignored_record: PathBuf,
     /// Who the slot was last synced for (`switch::identity`); absent while a sync is under way.
     pub synced_for: PathBuf,
-    /// Whose tests are in DerivedData's products (`switch::identity`): written after a worktree's
+    /// Whose tests are in the container's DerivedData products (`switch::identity`): written after a worktree's
     /// `build-for-testing` or `test` succeeds, kept through that worktree's other builds, removed
     /// before any other worktree's build. Absent: nobody's, so `test-without-building` by scheme is
     /// refused, since xcodebuild would run whatever the slot holds (D3).
@@ -70,9 +71,23 @@ pub fn slot_paths(cache_dir: &Path, name: &str) -> SlotPaths {
 }
 
 impl SlotPaths {
+    /// The paths for one container (`container::key`): its own DerivedData, and its own record of
+    /// whose tests that DerivedData holds. Named `<container name>-<8 hex of the key>`, as Xcode
+    /// names its default DerivedData after the workspace.
+    pub fn for_container(mut self, key: &str) -> SlotPaths {
+        let last = key.rsplit('/').next().unwrap_or(key);
+        let stem = last.strip_suffix(".xcworkspace").or_else(|| last.strip_suffix(".xcodeproj")).unwrap_or(last);
+        let stem: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' }).collect();
+        let stem = if stem.is_empty() { "root".to_string() } else { stem };
+        let dir = format!("{stem}-{:08x}", (fnv1a(key.as_bytes()) >> 32) as u32);
+        self.derived_data = self.root.join("DerivedData").join(&dir);
+        self.products_for = self.root.join("products_for").join(dir);
+        self
+    }
+
     /// Where the products' run paths into the slot point instead (D10): a symbolic link to
     /// `worktree`'s output products, named by a hash of the worktree's path so every run of that
-    /// worktree uses the same one. `out/<8 hex>` is shorter than `DerivedData/Build/Products`, so
+    /// worktree uses the same one. `out/<8 hex>` is shorter than `DerivedData/<container>/Build/Products`, so
     /// the new path always fits in the load command the old one used.
     pub fn out_link(&self, worktree: &str) -> PathBuf {
         self.root.join("out").join(format!("{:08x}", (fnv1a(worktree.as_bytes()) >> 32) as u32))
@@ -109,10 +124,28 @@ mod tests {
         assert!(slot_name(Some("https://host/x/"), "/g").starts_with("x-"));
     }
 
+    // A13.1
+    #[test]
+    fn each_container_has_its_own_derived_data_in_the_slot() {
+        let s = slot_paths(Path::new("/c/agent-build"), "app-1a2b3c4d");
+        let ws = s.clone().for_container("ios/App.xcworkspace");
+        let pkg = s.clone().for_container("ios/Packages/Core");
+        let root = s.clone().for_container("");
+        assert_eq!(ws.derived_data.parent(), Some(s.root.join("DerivedData").as_path()));
+        let name = |p: &SlotPaths| p.derived_data.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        assert!(name(&ws).starts_with("App-") && name(&ws).len() == "App-".len() + 8, "{}", name(&ws));
+        assert!(name(&pkg).starts_with("Core-"), "{}", name(&pkg));
+        assert!(name(&root).starts_with("root-"), "{}", name(&root));
+        assert_ne!(ws.derived_data, s.clone().for_container("other/App.xcworkspace").derived_data, "same name, other place");
+        assert_eq!(ws.derived_data, s.clone().for_container("ios/App.xcworkspace").derived_data, "stable");
+        assert_ne!(ws.products_for, pkg.products_for, "whose tests each holds is kept apart");
+        assert!(ws.products_for.starts_with(&s.root) && ws.source == s.source && ws.compilation_cache == s.compilation_cache);
+    }
+
     // A29.1
     #[test]
     fn the_out_link_is_per_worktree_stable_and_shorter_than_the_products_path() {
-        let s = slot_paths(Path::new("/Users/me/.cache/agent-build"), "m-1a2b3c4d");
+        let s = slot_paths(Path::new("/Users/me/.cache/agent-build"), "m-1a2b3c4d").for_container("");
         let a = s.out_link("/w/app-fix");
         assert_eq!(a, s.out_link("/w/app-fix"));
         assert_ne!(a, s.out_link("/w/app-feature"));
