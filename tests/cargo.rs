@@ -213,3 +213,82 @@ fn xcodebuild_and_cargo_share_one_slot_and_keep_their_own_outputs() {
     assert!(cargo.stderr().contains(&format!("waiting for the slot: pid {pid}")), "{}", cargo.all());
     assert!(out(&r, "Products/Debug/App.app/App").is_file() && out(&r, "target/debug/libsample_ffi.a").is_file());
 }
+
+/// A program whose build scripts write git-ignored files into the source tree, as swift-bridge
+/// and cbindgen setups do, against cargo's advice to write only into OUT_DIR. The root's script
+/// writes `gen/app.txt` only when it is missing and lists just itself and `marker.txt` in
+/// `rerun-if-changed`; the library in the submodule `sub` writes `gen/sub.txt` every time and
+/// prints no `rerun-if` at all (cargo then watches the package's files, ignored ones excluded).
+fn generating(w: &World) -> PathBuf {
+    let sub = w.path("subrepo");
+    fs::create_dir_all(&sub).expect("mkdir");
+    git(&sub, &["init", "-q"]);
+    write(&sub.join(".gitignore"), "gen/\n");
+    write(&sub.join("lib/Cargo.toml"), "[package]\nname = \"sublib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+    write(
+        &sub.join("lib/build.rs"),
+        "fn main() {\n    std::fs::create_dir_all(\"gen\").unwrap();\n    std::fs::write(\"gen/sub.txt\", \"sub\").unwrap();\n}\n",
+    );
+    write(&sub.join("lib/src/lib.rs"), "pub fn sub() -> &'static str {\n    include_str!(\"../gen/sub.txt\")\n}\n");
+    commit_all(&sub, "library");
+    let app = w.path("app");
+    fs::create_dir_all(&app).expect("mkdir");
+    git(&app, &["init", "-q"]);
+    write(&app.join(".gitignore"), "gen/\ntarget/\n");
+    write(&app.join("marker.txt"), "A\n");
+    write(
+        &app.join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nsublib = { path = \"sub/lib\" }\n",
+    );
+    write(
+        &app.join("build.rs"),
+        "use std::{fs, path::Path};\nfn main() {\n    if !Path::new(\"gen/app.txt\").exists() {\n        fs::create_dir_all(\"gen\").unwrap();\n        fs::write(\"gen/app.txt\", fs::read_to_string(\"marker.txt\").unwrap()).unwrap();\n    }\n    println!(\"cargo:rerun-if-changed=build.rs\");\n    println!(\"cargo:rerun-if-changed=marker.txt\");\n}\n",
+    );
+    write(&app.join("src/main.rs"), "fn main() {\n    println!(\"{} {}\", include_str!(\"../gen/app.txt\").trim(), sublib::sub());\n}\n");
+    git(&app, &["submodule", "add", "-q", &sub.to_string_lossy(), "sub"]);
+    let lock = Command::new("cargo").arg("generate-lockfile").current_dir(&app).envs(toolchain_env()).status().expect("cargo");
+    assert!(lock.success(), "cargo generate-lockfile");
+    commit_all(&app, "app");
+    app
+}
+
+// A30.4
+#[test]
+fn build_scripts_run_again_when_a_switch_cleared_what_they_generated() {
+    let w = World::new("cargo-switch-gen");
+    let a = generating(&w);
+    let b = w.path("b");
+    git(&a, &["worktree", "add", "-q", "--detach", &b.to_string_lossy()]);
+    git(&b, &["submodule", "update", "-q", "--init"]);
+    let run = |tree: &Path| agb(&w, tree, &["run", "-q"], &[]);
+    let first = run(&a);
+    assert_eq!((first.code(), first.stdout().trim()), (0, "A sub"), "{}", first.all());
+
+    // b is at the same commit: nothing it builds from changed, only the generated files were cleared.
+    let switched = run(&b);
+    assert_eq!((switched.code(), switched.stdout().trim()), (0, "A sub"), "{}", switched.all());
+    let again = agb(&w, &b, &["build"], &[]);
+    assert!(again.stderr().contains(" rebuilt=0 "), "the same worktree again is warm: {}", again.all());
+
+    // Back to a, whose marker changed meanwhile: generated from a's files, not left over from b.
+    write(&a.join("marker.txt"), "C\n");
+    let back = run(&a);
+    assert_eq!((back.code(), back.stdout().trim()), (0, "C sub"), "{}", back.all());
+}
+
+// A30.5
+#[test]
+fn a_switch_that_clears_nothing_reruns_no_build_script() {
+    let w = World::new("cargo-switch-outdir");
+    let x = sample(&w.path("x"));
+    let y = w.path("y");
+    git(&x, &["worktree", "add", "-q", "--detach", &y.to_string_lossy()]);
+    assert_eq!(agb(&w, &x, &["build"], &[]).code(), 0);
+    let script = w.slot_src().join("core/build.rs");
+    let before = fs::metadata(&script).and_then(|m| m.modified()).expect("mtime");
+    for tree in [&y, &x] {
+        let r = agb(&w, tree, &["build"], &[]);
+        assert!(r.stderr().contains(" rebuilt=0 "), "the build script writes only OUT_DIR, nothing to redo: {}", r.all());
+    }
+    assert_eq!(fs::metadata(&script).and_then(|m| m.modified()).expect("mtime"), before, "the build script was touched");
+}

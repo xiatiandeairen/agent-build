@@ -45,7 +45,7 @@
 | P5 | 编译流程里的脚本和代码生成器不改写被 git 跟踪的文件；生成物放构建目录，必须放仓库里的内容没变时不重写 | 同上 |
 | P6 | 编译结果只取决于源码和工具链；宏插件这类构建工具编出来的结果可复现 | 照常正确编译，复用变少；不自动检测，见 G6 |
 | P7 | 缓存只在单机内共享 | — |
-| P8 | 从干净的 git 检出、在任意目录下直接运行 xcodebuild 就能编过（不写死 worktree 的绝对路径，不往构建目录之外写东西）；编译需要的东西由工程自己在 SwiftPM 解析或构建步骤里准备；依赖被 git 忽略的本地文件（生成代码、`Pods/`、编好的 xcframework）时，在仓库根目录的 `.agents/agent-build/config.yaml` 里声明（未提交、未忽略的改动会照常同步） | 没声明的被忽略文件不在槽里（换 worktree 时清掉上一个 worktree 留下的，见 S2），编译失败；错误里带着它的路径时，agb 给出可直接追加进声明文件的 `ignored_inputs` 片段（只报符号名、不报路径的错误无从点名） |
+| P8 | 从干净的 git 检出、在任意目录下直接运行 xcodebuild 就能编过（不写死 worktree 的绝对路径，不往源码树和构建目录之外写东西）；编译需要的东西由工程自己在 SwiftPM 解析或构建步骤里准备，生成到源码树里的被忽略文件也算（换 worktree 后槽里的这些文件被清掉，agb 让 Cargo 构建脚本重跑来补回，见 S2）；依赖被 git 忽略的本地文件（生成代码、`Pods/`、编好的 xcframework）时，在仓库根目录的 `.agents/agent-build/config.yaml` 里声明（未提交、未忽略的改动会照常同步） | 没声明的被忽略文件不在槽里（换 worktree 时清掉上一个 worktree 留下的，见 S2），编译失败；错误里带着它的路径时，agb 给出可直接追加进声明文件的 `ignored_inputs` 片段（只报符号名、不报路径的错误无从点名） |
 
 ### 核心例子
 
@@ -219,6 +219,7 @@ build 和 test 走同一条流程，共 6 步；每步对应下面一个机制�
 - **换 worktree 时清被忽略文件**：槽这次要同步的 worktree 和上次同步完成的不是同一个（路径不同，或同一路径下是新的克隆：`.git` 的 inode 不同），就在槽和每个初始化了的子模块（含嵌套）里删掉被 git 忽略、又没声明的文件，再镜像声明过的。于是换 worktree 后槽的 `source/` = 这个 worktree 的干净检出 + 它声明的被忽略输入。同一个 worktree 连续编译不清：它自己编出来的被忽略文件（生成代码、venv、`build/`）保留，增量照常。
   - 清单来自 `git ls-files --others --ignored --exclude-standard --directory`，整个被忽略的目录折叠成一行；声明的路径在这样的目录里时，逐层往下只删声明路径以外的。声明的路径和它里面的东西不删，交给 D9 的镜像按内容核对，没变的不重写（几 GB 的 SDK 换 worktree 也不重拷，只重读）。
   - 被忽略的独立嵌套仓库 git 不列出，不删（N14）；`source/` 以外的 `DerivedData/`、`CompilationCache/`、`target/` 不动。
+  - 构建脚本重跑：清理删掉了东西（或槽、子模块被重建，或没有同步记录）时，把槽和各子模块里被跟踪的 `Cargo.toml` 所属包的构建脚本（`[package] build` 指定的，默认 `build.rs`）的修改时间设为当前时间。原因：构建脚本往源码树写的被忽略文件（swift-bridge 的 `generated/`、cbindgen 的头文件）被清掉了，Cargo 记它已经跑过的记录却留在 `target/`；Cargo 只在 `rerun-if-changed` 列出的文件缺失或变新、或脚本本身变了时重跑，没列出生成物的脚本就不再生成，此后每次编译都失败（同一提交换 worktree 实测；直接用 Cargo、两个 worktree 共用 `CARGO_TARGET_DIR` 也一样）。让脚本变新是 Cargo 文档里重跑脚本的方式（"the script will be re-run after it has been recompiled"），不碰 `target/` 内部布局。代价：这些包和依赖它们的包重编一次；构建脚本只写 `OUT_DIR`（Cargo 的要求）的工程源码树里没有被忽略的生成物，清理删不到东西，不付这个代价（A30.5）。包清单用 `git ls-files` 取，不跑 `cargo metadata`（它可能联网、要拿锁）。比过：删 `target/` 里这些包的构建脚本指纹（依赖 Cargo 内部布局）；只写进前提（用户没有可用的恢复办法：worktree 里 touch 不会同步过来，声明也无效）；编译失败后再重跑（盖不住生成物给 Xcode 用、Cargo 本身编过的情况）。Xcode 一侧的同类写法——脚本阶段只声明 DerivedData 里的 stamp、往源码树写的文件不声明——不处理：直接用 xcodebuild 冷编或删掉生成文件后也编不过，Xcode 会报 `Did you forget to declare this file as an output of a script phase`；把生成文件声明成输出、或不声明输出（每次都跑）、或 scheme pre-action 都能补回。
   - 中断：`synced_for` 在动槽之前删掉，整个同步（含 D9 镜像）完成后才写回；同步半途中断，下一次不管谁来都会清。没有记录的老槽第一次运行也清一次。
   - 为什么：同步原来只清未跟踪文件（`git clean -ffd` 不带 `-x`），上一个 worktree 编出来的被忽略文件留在槽里，下一个 worktree 悄悄用上（matrx-ios：App scheme 的 pre-action 把 Rust 绑定生成到被忽略的 `core_ffi.swift` 和 `MXCoreFFI.xcframework`，另一个 worktree 编 `Modules-Package` 测试不跑这个 pre-action，用了槽里的旧绑定，报 15 个 `Cannot find type`）。比过：只在编译失败时报出来（大多是噪音，且编过了的错结果报不出来）、按 worktree 分别保存被忽略文件再恢复（机制太重，等实测切换代价大了再考虑）。
   - 代价：换 worktree 后第一次编译要重新生成项目自己的生成物（matrx-ios 是 pre-action 重新出 Rust 产物、RCodeGen 重装 venv、各包的 `.swiftpm/` 重建），耗时未测；同一 worktree 连续编译不受影响。列被忽略文件的开销和一次 `git status` 同量级，只在换 worktree 时付。
@@ -347,7 +348,7 @@ agent-build 自己负责三件事：把 worktree 原样同步进固定路径的�
 | N2 | Xcode | 增量判断或缓存 key 出错 | 结果错或报了不该有的错 | 不重试、不清理；保留完整日志。用户可自己 `clean build` 或删槽 |
 | N3 | Xcode | Xcode 升级改了缓存行为（P2） | 命中率变化 | 不保证；升级后重新验证 |
 | N4 | 工程 | 依赖被 git 忽略的本地文件（P8） | 在槽里编不过 | 声明进 `.agents/agent-build/config.yaml`（D9）；没声明时编译失败，输出给出可直接追加的 `ignored_inputs` 片段 |
-| N5 | 工程 | 构建脚本写死了 worktree 的绝对路径，或往槽和 DerivedData 之外写东西 | 编译读写到错误位置，可能串到别的 worktree | 不检测；属于 P8（从干净检出、任意路径都能编）的一部分 |
+| N5 | 工程 | 构建脚本写死了 worktree 的绝对路径，或往槽和构建目录之外写东西（往槽内源码树写被忽略的生成物可以，见 S2） | 编译读写到错误位置，可能串到别的 worktree | 不检测；属于 P8（从干净检出、任意路径都能编）的一部分 |
 | N6 | 工程 | 没开 explicit modules（P4）、改写被跟踪文件（P5）、宏插件不可复现（P6） | 正确但变慢；P5 还会让每次同步都把被改写的文件改回去，触发重编 | P4、P5 在输出里指出；P6 只列未命中最多的 target |
 | N7 | 工程 | 子模块在调用方 worktree 里没初始化（P3） | 槽里同样没有，编不过 | 原样镜像 worktree，不替工程联网初始化 |
 | N8 | 环境 | 首次编译时连不上依赖源 | SwiftPM 解析失败 | 原样输出 |

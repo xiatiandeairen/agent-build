@@ -143,6 +143,12 @@ pub fn ignored(slot: &Path) -> io::Result<Vec<String>> {
     Ok(String::from_utf8_lossy(&out).split('\0').filter(|p| !p.is_empty()).map(|p| p.trim_end_matches('/').to_string()).collect())
 }
 
+/// Tracked `Cargo.toml` files of this slot checkout (not of its submodules), relative to it.
+pub fn cargo_manifests(slot: &Path) -> io::Result<Vec<String>> {
+    let out = git(At::Slot(slot), &["ls-files", "-z", "--", ":(glob)**/Cargo.toml"], None)?;
+    Ok(String::from_utf8_lossy(&out).split('\0').filter(|p| !p.is_empty()).map(String::from).collect())
+}
+
 /// Put these tracked paths back to their HEAD content.
 pub fn restore(slot: &Path, paths: &[String]) -> io::Result<()> {
     if paths.is_empty() {

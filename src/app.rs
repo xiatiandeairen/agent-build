@@ -104,15 +104,24 @@ fn sync_slot(ctx: &Context) -> io::Result<()> {
         sync::remove(&ctx.paths.synced_for)?;
     }
     let declared = clear.then_some(ctx.ignored_inputs.as_slice());
-    if let Err(e) = sync::sync(&ctx.worktree, &ctx.paths.source, declared) {
-        if signals::pending().is_some() {
-            return Err(e);
+    let synced = match sync::sync(&ctx.worktree, &ctx.paths.source, declared) {
+        Ok(synced) => synced,
+        Err(e) => {
+            if signals::pending().is_some() {
+                return Err(e);
+            }
+            eprintln!("{}", report::slot_remade_line(&e.to_string()));
+            sync::remove(&ctx.paths.source)?;
+            sync::sync(&ctx.worktree, &ctx.paths.source, declared)?
         }
-        eprintln!("{}", report::slot_remade_line(&e.to_string()));
-        sync::remove(&ctx.paths.source)?;
-        sync::sync(&ctx.worktree, &ctx.paths.source, declared)?;
-    }
+    };
     ignored::sync(&ctx.worktree, &ctx.paths.source, &ctx.ignored_inputs, &ctx.paths.ignored_record)?;
+    // With no record, an earlier run may have been cut short after it cleared and before this
+    // step: what it removed is not there to remove again, so rerun them anyway. A new slot has no
+    // `target/` yet, so that costs nothing.
+    if synced.lost_build_outputs || last.is_none() {
+        sync::rerun_build_scripts(&ctx.worktree, &ctx.paths.source)?;
+    }
     fs::write(&ctx.paths.synced_for, &ctx.me)
 }
 
