@@ -41,6 +41,43 @@ pub fn under(declared: &[String], dir: &str) -> Vec<String> {
     declared.iter().filter_map(|d| d.strip_prefix(dir)?.strip_prefix('/')).map(String::from).collect()
 }
 
+/// The build script a package manifest (`Cargo.toml`) runs, relative to the manifest's directory:
+/// `build = "<path>"`, or `build.rs`, which cargo runs when it exists. `None` for a manifest
+/// without `[package]` (a virtual workspace) or with `build = false`.
+///
+/// Why it matters on a switch: cargo reruns a build script only when a path it lists in
+/// `rerun-if-changed` is missing or newer than its last run, or when the script itself changed.
+/// Files a build script wrote into the source tree are cleared with the other ignored files, while
+/// the record that it ran stays in the slot's `target/`; making the script newer is cargo's own way
+/// to have it run again (cargo book, build scripts: "the script will be re-run after it has been
+/// recompiled").
+pub fn build_script(manifest: &str) -> Option<String> {
+    let mut in_package = false;
+    let mut script = None;
+    let mut is_package = false;
+    for line in manifest.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_package = line.trim_end_matches(|c: char| c != ']') == "[package]";
+            is_package |= in_package;
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        if !in_package || key.trim() != "build" {
+            continue;
+        }
+        let value = value.trim();
+        script = match value.strip_prefix('"').and_then(|v| v.split_once('"')) {
+            Some((path, _)) => Some(Some(path.to_string())),
+            None if value.starts_with("false") => Some(None),
+            None => None, // `true`, or a form cargo would reject: the default
+        };
+    }
+    if !is_package {
+        return None;
+    }
+    script.unwrap_or_else(|| Some("build.rs".to_string()))
+}
+
 /// `path` is strictly inside the directory `dir`.
 fn inside(path: &str, dir: &str) -> bool {
     path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'))
@@ -71,6 +108,20 @@ mod tests {
         let declared = d(&["External/SDK/Keep.xcframework", "External/SDKs/x", "External/SDK"]);
         assert_eq!(under(&declared, "External/SDK"), d(&["Keep.xcframework"]));
         assert_eq!(under(&declared, "Other"), Vec::<String>::new());
+    }
+
+    // A30.4
+    #[test]
+    fn a_manifest_names_its_build_script_or_the_default() {
+        let s = |p: &str| Some(p.to_string());
+        assert_eq!(build_script("[package]\nname = \"x\"\n"), s("build.rs"));
+        assert_eq!(build_script("[package]\nname = \"x\"\nbuild = \"tools/gen.rs\" # codegen\n"), s("tools/gen.rs"));
+        assert_eq!(build_script("[package]\nbuild=false\n"), None);
+        assert_eq!(build_script("[package]\nbuild = true\n"), s("build.rs"));
+        assert_eq!(build_script("[workspace]\nmembers = [\"a\"]\n"), None, "a virtual workspace runs no build script");
+        assert_eq!(build_script("[package] # p\nname = \"x\"\n[features]\nbuild = []\n"), s("build.rs"), "`build` of another table");
+        assert_eq!(build_script("[package]\nbuild-dir = \"x\"\n# build = \"y.rs\"\n"), s("build.rs"));
+        assert_eq!(build_script("[workspace]\n[package]\nname = \"root\"\n"), s("build.rs"));
     }
 
     // A30.1

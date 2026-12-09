@@ -16,20 +16,33 @@ use std::io;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 
-/// Returns how many files were written. With `clear`, the slot has changed hands: git-ignored files
-/// not among these declared paths are removed, in each submodule too (`switch`).
-pub fn sync(worktree: &Path, slot: &Path, clear: Option<&[String]>) -> io::Result<usize> {
+/// What a sync did.
+#[derive(Debug, Default)]
+pub struct Synced {
+    /// Files written.
+    pub written: usize,
+    /// Files a build had made in the slot may be gone: ignored files were removed, or a checkout
+    /// was made again. What a build keeps outside `source/` (cargo's record that a build script
+    /// ran) is still there, so `rerun_build_scripts` has to follow.
+    pub lost_build_outputs: bool,
+}
+
+/// With `clear`, the slot has changed hands: git-ignored files not among these declared paths are
+/// removed, in each submodule too (`switch`).
+pub fn sync(worktree: &Path, slot: &Path, clear: Option<&[String]>) -> io::Result<Synced> {
     remove_stale_locks(&slot.join(".git"))?;
     let want = git::head(worktree)?;
     // Whether the slot is usable is not checked beforehand: reading its HEAD from `<slot>/.git` fails
     // for a missing, half-made or broken slot, which is then made again (git.rs says why it is
     // named, not found). A fresh clone has HEAD at some commit but an empty index, so it always
     // needs a checkout.
+    let mut lost = false;
     let have = match git::slot_head(slot) {
         Ok(sha) => Some(sha),
         Err(_) => {
             remove(slot)?;
             git::clone_local(&git::common_dir(worktree)?, slot)?;
+            lost = true;
             None
         }
     };
@@ -42,30 +55,57 @@ pub fn sync(worktree: &Path, slot: &Path, clear: Option<&[String]>) -> io::Resul
     let mut written = overlay(worktree, slot)?;
     if let Some(declared) = clear {
         for path in git::ignored(slot)? {
-            prune(slot, &path, declared)?;
+            lost |= prune(slot, &path, declared)?;
         }
     }
     for path in git::gitlinks(worktree)? {
         let declared = clear.map(|d| switch::under(d, &path));
-        written += submodule(&worktree.join(&path), &slot.join(&path), declared.as_deref())?;
+        let sub = submodule(&worktree.join(&path), &slot.join(&path), declared.as_deref())?;
+        written += sub.written;
+        lost |= sub.lost_build_outputs;
     }
-    Ok(written)
+    Ok(Synced { written, lost_build_outputs: lost })
+}
+
+/// Makes cargo run the build scripts of the packages in the slot and its initialised submodules
+/// again: each script's modification time becomes now (`switch::build_script` says why). Cargo then
+/// recompiles the script, runs it, and rebuilds its package and what depends on it; a project with
+/// no ignored files in its source tree never gets here.
+pub fn rerun_build_scripts(worktree: &Path, slot: &Path) -> io::Result<()> {
+    let now = std::time::SystemTime::now();
+    for manifest in git::cargo_manifests(slot)? {
+        let Some(script) = switch::build_script(&fs::read_to_string(slot.join(&manifest))?) else { continue };
+        let dir = Path::new(&manifest).parent().unwrap_or(Path::new(""));
+        match fs::File::open(slot.join(dir).join(script)) {
+            Ok(file) => file.set_modified(now)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {} // `build.rs` is only the default
+            Err(e) => return Err(e),
+        }
+    }
+    for path in git::gitlinks(worktree)? {
+        if git::is_own_checkout(&worktree.join(&path)) {
+            rerun_build_scripts(&worktree.join(&path), &slot.join(&path))?;
+        }
+    }
+    Ok(())
 }
 
 /// Removes the ignored `path` unless it is declared or holds a declared path. A repository of its
-/// own inside a directory being sorted is left alone, as git leaves it (N14).
-fn prune(slot: &Path, path: &str, declared: &[String]) -> io::Result<()> {
+/// own inside a directory being sorted is left alone, as git leaves it (N14). Returns whether it
+/// removed anything.
+fn prune(slot: &Path, path: &str, declared: &[String]) -> io::Result<bool> {
     let full = slot.join(path);
     match switch::fate(path, declared) {
-        Fate::Keep => Ok(()),
-        Fate::Remove if full.join(".git").exists() => Ok(()),
-        Fate::Remove => remove(&full),
-        Fate::Descend if !full.is_dir() => remove(&full),
+        Fate::Keep => Ok(false),
+        Fate::Remove if full.join(".git").exists() => Ok(false),
+        Fate::Remove => remove(&full).map(|()| true),
+        Fate::Descend if !full.is_dir() => remove(&full).map(|()| true),
         Fate::Descend => {
+            let mut removed = false;
             for entry in fs::read_dir(&full)? {
-                prune(slot, &format!("{path}/{}", entry?.file_name().to_string_lossy()), declared)?;
+                removed |= prune(slot, &format!("{path}/{}", entry?.file_name().to_string_lossy()), declared)?;
             }
-            Ok(())
+            Ok(removed)
         }
     }
 }
@@ -102,15 +142,16 @@ fn overlay(worktree: &Path, slot: &Path) -> io::Result<usize> {
 /// An initialised submodule is mirrored recursively; an uninitialised one stays empty in the slot.
 /// The slot's side needs no check: `sync` makes a submodule slot that is not a usable checkout of
 /// its own (the empty directory git leaves for a gitlink, say) again.
-fn submodule(src: &Path, dst: &Path, clear: Option<&[String]>) -> io::Result<usize> {
+fn submodule(src: &Path, dst: &Path, clear: Option<&[String]>) -> io::Result<Synced> {
     if git::is_own_checkout(src) {
         return sync(src, dst, clear);
     }
     if dst.join(".git").exists() {
         remove(dst)?;
         fs::create_dir_all(dst)?;
+        return Ok(Synced { written: 0, lost_build_outputs: true });
     }
-    Ok(0)
+    Ok(Synced::default())
 }
 
 /// Lock files a killed git left in the slot's git directory (`index.lock`, `HEAD.lock`, under
