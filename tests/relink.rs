@@ -119,3 +119,132 @@ fn a_failed_relink_hands_over_no_products() -> TestResult {
     assert!(!products(&a).parent().expect("output").join(".staging").exists(), "a half-changed copy was left behind");
     Ok(())
 }
+
+fn slot_root(w: &World) -> PathBuf {
+    w.slot_src().parent().expect("slot root").to_path_buf()
+}
+
+/// The certificate that signed `path` and its team, as `codesign -dvv` names them.
+fn signer(path: &Path) -> (String, String) {
+    let out = Command::new("codesign").arg("-dvv").arg(path).output().expect("codesign");
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    let field = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).unwrap_or_default().to_string();
+    (field("Authority="), field("TeamIdentifier="))
+}
+
+/// A valid code signing identity in the keychains this user signs with, as its SHA-1.
+fn identity() -> Option<String> {
+    let out = Command::new("security").args(["find-identity", "-v", "-p", "codesigning"]).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).lines().find_map(|l| l.split_whitespace().nth(1).filter(|h| h.len() == 40).map(str::to_string))
+}
+
+/// A keychain of its own, outside the user's search list, holding a self-signed code signing
+/// certificate named `name`: the build can sign with it, agb cannot find it to sign again.
+fn private_keychain(dir: &Path, name: &str) -> PathBuf {
+    fs::create_dir_all(dir).expect("keychain dir");
+    let run = |program: &str, args: &[&str]| {
+        let out = Command::new(program).args(args).current_dir(dir).output().expect(program);
+        assert!(out.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    let subject = format!("/CN={name}");
+    run(
+        "/usr/bin/openssl",
+        &[
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            "k.pem",
+            "-out",
+            "c.pem",
+            "-days",
+            "2",
+            "-subj",
+            &subject,
+            "-addext",
+            "keyUsage=critical,digitalSignature",
+            "-addext",
+            "extendedKeyUsage=critical,codeSigning",
+        ],
+    );
+    run("/usr/bin/openssl", &["pkcs12", "-export", "-inkey", "k.pem", "-in", "c.pem", "-out", "i.p12", "-passout", "pass:x"]);
+    let keychain = dir.join("test.keychain");
+    let kc = keychain.to_string_lossy().into_owned();
+    run("security", &["create-keychain", "-p", "x", &kc]);
+    run("security", &["unlock-keychain", "-p", "x", &kc]);
+    run("security", &["import", "i.p12", "-k", &kc, "-P", "x", "-T", "/usr/bin/codesign"]);
+    run("security", &["set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", "x", &kc]);
+    keychain
+}
+
+// A29.5
+#[test]
+fn an_output_signed_with_a_certificate_is_signed_again_with_it() -> TestResult {
+    let Some(sha1) = identity() else {
+        eprintln!("skipped: no valid code signing identity in this user's keychains");
+        return Ok(());
+    };
+    let w = World::new("relink-identity");
+    let (a, b) = two_worktrees(&w);
+    // the user's own home, where the keychain search list is: the test world's has no keychains
+    let home = std::env::var("HOME")?;
+    let first = w.build(&a, &[("FAKE_DYLIB", "built in a".to_string()), ("FAKE_SIGN", sha1), ("HOME", home)]);
+    assert_eq!(first.code(), 0, "{}", first.all());
+    assert!(!first.stderr().contains("still loads libraries from the slot"), "{}", first.all());
+    let other = w.build(&b, &dylib("built in b"));
+    assert_eq!(other.code(), 0, "{}", other.all());
+
+    assert_eq!(says(&app(&a)), "built in a", "a's output loaded the slot's library");
+    assert!(rpaths(&app(&a)).iter().any(|p| p.contains("/out/")), "{:?}", rpaths(&app(&a)));
+    let bundle = products(&a).join("Debug/App.app");
+    assert!(signed(&bundle), "a's app is not validly signed");
+    let (authority, team) = signer(&bundle);
+    assert!(!authority.is_empty() && team != "not set", "signed ad hoc instead: {authority} {team}");
+    let original = Command::new("codesign").arg("-dvv").arg(slot_products(&w).join("Debug/App.app")).output()?;
+    assert!(String::from_utf8_lossy(&original.stderr).contains("Signature=adhoc"), "b's build in the slot is ad hoc");
+    Ok(())
+}
+
+// A29.6
+#[test]
+fn a_certificate_that_cannot_sign_again_leaves_the_product_as_built() -> TestResult {
+    let w = World::new("relink-no-identity");
+    let a = repo(&w.path("a"));
+    let keychain = private_keychain(&w.path("keychain"), "agb test signer");
+    let env = [
+        ("FAKE_DYLIB", "built in a".to_string()),
+        ("FAKE_SIGN", "agb test signer".to_string()),
+        ("FAKE_KEYCHAIN", keychain.to_string_lossy().into_owned()),
+    ];
+    let run = w.build(&a, &env);
+    let _ = Command::new("security").arg("delete-keychain").arg(&keychain).status();
+    assert_eq!(run.code(), 0, "{}", run.all());
+    let note = run.stderr().lines().find(|l| l.contains("still loads libraries from the slot")).map(str::to_string);
+    let note = note.unwrap_or_else(|| panic!("no line about it: {}", run.all()));
+    assert!(note.starts_with("agb: ") && note.contains("App.app") && note.contains("agb test signer"), "{note}");
+    assert!(run.stderr().contains("agb: products="), "{}", run.all());
+    let slot_app = slot_products(&w).join("Debug/App.app");
+    assert_eq!(fs::read(app(&a))?, fs::read(slot_app.join("App"))?, "the output's copy was changed");
+    assert_eq!(signer(&products(&a).join("Debug/App.app")).0, "agb test signer");
+    assert!(!slot_root(&w).join("out").exists(), "a link was made for nothing");
+    Ok(())
+}
+
+// A29.7
+#[test]
+fn a_device_build_is_left_as_built() -> TestResult {
+    let w = World::new("relink-device");
+    let a = repo(&w.path("a"));
+    // signed, as Xcode signs every device build: ld leaves one for iOS unsigned, which agb would skip anyway
+    let env = [("FAKE_DYLIB", "built in a".to_string()), ("FAKE_PLATFORM", "ios".to_string()), ("FAKE_SIGN", "-".to_string())];
+    let run = w.build(&a, &env);
+    assert_eq!(run.code(), 0, "{}", run.all());
+    let slot_app = slot_products(&w).join("Debug-iphoneos/App.app/App");
+    assert!(rpaths(&slot_app).iter().any(|p| p.ends_with("/DerivedData/Build/Products/Debug-iphoneos/PackageFrameworks")));
+    assert_eq!(fs::read(products(&a).join("Debug-iphoneos/App.app/App"))?, fs::read(&slot_app)?, "the device build was changed");
+    assert!(!slot_root(&w).join("out").exists(), "a link was made for a device build");
+    assert!(!run.stderr().contains("still loads libraries from the slot"), "{}", run.all());
+    Ok(())
+}

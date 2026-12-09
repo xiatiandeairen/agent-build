@@ -240,15 +240,19 @@ fn replaced(ctx: &Context, inv: &args::Invocation) -> Vec<PathBuf> {
 }
 
 /// The worktree's copy of the slot's products, made under the slot lock so no other build changes
-/// them halfway; `None` when this run built none or the copy failed (said in a line).
+/// them halfway; `None` when this run built none or the copy failed (said in a line). What still
+/// loads from the slot is said in a line too (D10).
 fn publish_products(ctx: &Context, inv: &args::Invocation) -> Option<String> {
     if !inv.builds || inv.action == Action::Archive {
         return None;
     }
     let link = ctx.paths.out_link(&ctx.worktree.to_string_lossy());
     match deliver::publish(&ctx.paths.derived_data.join("Build").join("Products"), &link, &ctx.output) {
-        Ok(true) => Some(text(&ctx.output.products)),
-        Ok(false) => None,
+        Ok(Some(kept)) => {
+            kept.iter().for_each(|line| eprintln!("agb: {line}"));
+            Some(text(&ctx.output.products))
+        }
+        Ok(None) => None,
         Err(e) => {
             eprintln!("agb: cannot copy the products to {}: {e}", ctx.output.products.display());
             None
