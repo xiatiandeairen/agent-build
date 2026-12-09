@@ -108,6 +108,20 @@ pub fn p8_line(files: &[String]) -> Option<String> {
     })
 }
 
+/// On a switch, the paths under `keep_generated` that the previous worktree's build left and this
+/// build uses as they are, so a build that went wrong can be traced to them.
+pub fn kept_line(kept: &[String], previous: &str) -> Option<String> {
+    (!kept.is_empty()).then(|| {
+        format!(
+            "{PREFIX} kept {} generated path{} made by {previous}'s build (keep_generated in {}): {}",
+            kept.len(),
+            if kept.len() == 1 { "" } else { "s" },
+            crate::project::FILE,
+            kept.join(", ")
+        )
+    })
+}
+
 pub fn top_misses_line(cache: &CacheStats) -> Option<String> {
     if cache.misses == 0 {
         return None;
@@ -262,11 +276,24 @@ mod tests {
         assert!(head.starts_with("agb: the build needs files"), "{head}");
         assert!(head.ends_with(&format!("Append this to {} and run again:", crate::project::FILE)), "{head}");
         assert_eq!(list, "ignored_inputs:\n  - External/SDK/Core.xcframework\n  - Gen Dir/a.h");
-        let read_back = crate::project::parse(list).unwrap_or_default();
+        let read_back = crate::project::parse(list).unwrap_or_default().ignored_inputs;
         assert_eq!(read_back, ["External/SDK/Core.xcframework", "Gen Dir/a.h"]);
         // Appended to a file that already lists some: the second `ignored_inputs:` continues the list.
-        let both = crate::project::parse(&format!("ignored_inputs:\n  - gen\n{list}\n")).unwrap_or_default();
+        let both = crate::project::parse(&format!("ignored_inputs:\n  - gen\n{list}\n")).unwrap_or_default().ignored_inputs;
         assert_eq!(both, ["gen", "External/SDK/Core.xcframework", "Gen Dir/a.h"]);
+    }
+
+    // A30.7
+    #[test]
+    fn names_the_kept_paths_and_whose_build_made_them() {
+        assert_eq!(kept_line(&[], "/w/a"), None);
+        let one = kept_line(&["venv".into()], "/w/a").unwrap_or_default();
+        assert!(
+            one.starts_with("agb: kept 1 generated path made by /w/a's build (keep_generated in .agents/agent-build/config.yaml): venv"),
+            "{one}"
+        );
+        let two = kept_line(&["venv".into(), "Vendor/SDK.xcframework".into()], "/w/a").unwrap_or_default();
+        assert!(two.contains("kept 2 generated paths") && two.ends_with(": venv, Vendor/SDK.xcframework"), "{two}");
     }
 
     // A7.7
