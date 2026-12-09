@@ -20,6 +20,11 @@ pub struct Invocation {
     /// Whether xcodebuild builds new products: every action but `test-without-building` and
     /// `clean`, and no action at all (xcodebuild then builds). Archives keep theirs in the archive.
     pub builds: bool,
+    /// Whether it builds tests into the slot's products: `build-for-testing` or `test` is named.
+    pub builds_tests: bool,
+    /// Whether it runs tests from the slot's products: `test-without-building` with neither
+    /// `-xctestrun` nor `-testProductsPath`, so xcodebuild finds them by scheme in DerivedData.
+    pub tests_slot_products: bool,
     pub scheme: Option<String>,
 }
 
@@ -69,6 +74,9 @@ const BOOL_FLAGS: [&str; 17] = [
     "-parallelizeTargets",
 ];
 
+/// Flags that name the test products to run, instead of xcodebuild finding them in DerivedData.
+const PRODUCTS_FLAGS: [&str; 2] = ["-xctestrun", "-testProductsPath"];
+
 /// `argv` is everything after the program name.
 pub fn parse(argv: &[String]) -> Result<Invocation, ArgError> {
     let (first, rest) = argv.split_first().ok_or(ArgError::Usage)?;
@@ -92,8 +100,11 @@ pub fn parse(argv: &[String]) -> Result<Invocation, ArgError> {
     let action = action_of(&args);
     let named = actions(&args);
     let builds = named.is_empty() || named.iter().any(|a| !["test-without-building", "clean"].contains(a));
+    let builds_tests = named.iter().any(|a| ["build-for-testing", "test"].contains(a));
+    let names_products = args.iter().any(|a| PRODUCTS_FLAGS.contains(&a.as_str()));
+    let tests_slot_products = !builds && named.contains(&"test-without-building") && !names_products;
     let scheme = args.iter().position(|a| a == "-scheme").and_then(|p| args.get(p + 1)).cloned();
-    Ok(Invocation { args, dropped, action, builds, scheme })
+    Ok(Invocation { args, dropped, action, builds, builds_tests, tests_slot_products, scheme })
 }
 
 fn action_of(args: &[String]) -> Action {
@@ -161,6 +172,17 @@ pub fn relocate(args: &mut [String], to_slot: impl Fn(&str) -> Option<String>) -
         }
     }
     moved
+}
+
+/// Makes a relative `-testProductsPath` absolute from `cwd`, the caller's directory: xcodebuild
+/// runs in the slot, where a relative path would put the test products in the slot, which every
+/// worktree of the project shares. An absolute path is left as it is, inside the worktree or not.
+pub fn anchor_test_products(args: &mut [String], cwd: &std::path::Path) {
+    for i in 1..args.len() {
+        if args[i - 1] == "-testProductsPath" && std::path::Path::new(&args[i]).is_relative() {
+            args[i] = cwd.join(&args[i]).to_string_lossy().into_owned();
+        }
+    }
 }
 
 /// File name for an archive: the scheme, made safe for a path.
@@ -254,6 +276,48 @@ mod tests {
         assert!(!builds(&["xcodebuild", "test-without-building", "-xctestrun", "x"]) && !builds(&["xcodebuild", "clean"]));
         assert_eq!(archive_name(Some("My App")), "My-App.xcarchive");
         assert_eq!(archive_name(None), "archive.xcarchive");
+    }
+
+    // A14.1
+    #[test]
+    fn tells_builds_of_tests_from_runs_of_the_slots_tests() {
+        let inv = |s: &[&str]| parse(&v(s)).unwrap();
+        for a in [
+            &["xcodebuild", "build-for-testing", "-scheme", "App"][..],
+            &["xcodebuild", "-quiet", "test", "-scheme", "A"],
+            &["xcodebuild", "clean", "test"],
+        ] {
+            assert!(inv(a).builds_tests, "{a:?}");
+        }
+        for a in [
+            &["xcodebuild", "build", "-scheme", "test"][..],
+            &["xcodebuild", "-scheme", "App"],
+            &["xcodebuild", "archive"],
+            &["xcodebuild", "test-without-building", "-scheme", "A"],
+        ] {
+            assert!(!inv(a).builds_tests, "{a:?}");
+        }
+        assert!(inv(&["xcodebuild", "test-without-building", "-scheme", "A", "-only-testing:T/t"]).tests_slot_products);
+        assert!(inv(&["xcodebuild", "clean", "test-without-building", "-scheme", "A"]).tests_slot_products);
+        assert!(!inv(&["xcodebuild", "test-without-building", "-xctestrun", "o/T.xctestrun"]).tests_slot_products);
+        assert!(!inv(&["xcodebuild", "test-without-building", "-scheme", "A", "-testProductsPath", "p"]).tests_slot_products);
+        assert!(
+            !inv(&["xcodebuild", "build-for-testing", "test-without-building", "-scheme", "A"]).tests_slot_products,
+            "it builds them first"
+        );
+        assert!(!inv(&["xcodebuild", "test", "-scheme", "A"]).tests_slot_products);
+        assert!(!inv(&["xcodebuild", "-scheme", "test-without-building", "build"]).tests_slot_products, "a scheme named like the action");
+    }
+
+    // A14.3
+    #[test]
+    fn a_relative_test_products_path_is_anchored_at_the_callers_directory() {
+        let mut args = v(&["build-for-testing", "-testProductsPath", "tp/V.xctestproducts", "-project", "P.xcodeproj"]);
+        anchor_test_products(&mut args, std::path::Path::new("/w/sub"));
+        assert_eq!(args, v(&["build-for-testing", "-testProductsPath", "/w/sub/tp/V.xctestproducts", "-project", "P.xcodeproj"]));
+        let mut abs = v(&["test-without-building", "-testProductsPath", "/w/tp/V.xctestproducts"]);
+        anchor_test_products(&mut abs, std::path::Path::new("/w/sub"));
+        assert_eq!(abs, v(&["test-without-building", "-testProductsPath", "/w/tp/V.xctestproducts"]));
     }
 
     // A1.8

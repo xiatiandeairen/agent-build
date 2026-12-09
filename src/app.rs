@@ -24,6 +24,8 @@ pub struct Context {
     pub output: project::Output,
     /// Git-ignored paths the project declares its build needs (`.agents/agent-build/config.yaml`, precondition P8).
     pub ignored_inputs: Vec<String>,
+    /// Who this worktree is to the slot's records (`switch::identity`).
+    pub me: String,
 }
 
 pub fn run(argv: &[String]) -> Outcome {
@@ -50,6 +52,9 @@ pub fn run(argv: &[String]) -> Outcome {
             return Outcome::SyncFailed;
         }
     };
+    if let Some(refused) = build::refuse(&ctx, &request) {
+        return refused;
+    }
     let started = Instant::now();
     if let Err(e) = sync_slot(&ctx) {
         if let Some(sig) = signals::pending() {
@@ -93,10 +98,8 @@ fn as_is(tool: Tool, args: &[String]) -> Outcome {
 /// sync does not repair itself (a corrupt index, a read-only directory, ...) costs one cold build
 /// instead of failing every run. A failure on the worktree's side fails the second time too.
 fn sync_slot(ctx: &Context) -> io::Result<()> {
-    let git_inode = fs::symlink_metadata(ctx.worktree.join(".git"))?.ino();
-    let me = switch::identity(&ctx.worktree.to_string_lossy(), git_inode);
     let last = fs::read_to_string(&ctx.paths.synced_for).ok();
-    let clear = switch::switched(last.as_deref(), &me);
+    let clear = switch::switched(last.as_deref(), &ctx.me);
     if clear {
         sync::remove(&ctx.paths.synced_for)?;
     }
@@ -110,7 +113,7 @@ fn sync_slot(ctx: &Context) -> io::Result<()> {
         sync::sync(&ctx.worktree, &ctx.paths.source, declared)?;
     }
     ignored::sync(&ctx.worktree, &ctx.paths.source, &ctx.ignored_inputs, &ctx.paths.ignored_record)?;
-    fs::write(&ctx.paths.synced_for, me)
+    fs::write(&ctx.paths.synced_for, &ctx.me)
 }
 
 fn usage(message: &str) -> Outcome {
@@ -149,7 +152,10 @@ fn prepare(mut request: SlotBuild) -> Result<(Context, SlotBuild), Outcome> {
     let output = project::output(&worktree);
     let to_slot = |p: &str| in_slot(p, &cwd, &worktree, &output.dir, &paths.source);
     let moved = match &mut request {
-        SlotBuild::Xcodebuild(inv) => args::relocate(&mut inv.args, to_slot),
+        SlotBuild::Xcodebuild(inv) => {
+            args::anchor_test_products(&mut inv.args, &cwd);
+            args::relocate(&mut inv.args, to_slot)
+        }
         SlotBuild::Cargo(inv) => cargo_args::relocate(&mut inv.args, to_slot),
     };
     for (flag, from, to) in moved {
@@ -157,7 +163,11 @@ fn prepare(mut request: SlotBuild) -> Result<(Context, SlotBuild), Outcome> {
             eprintln!("{}", report::relocated_line(&flag, &from, &to));
         }
     }
-    Ok((Context { worktree, prefix, config, slot_name, paths, output, ignored_inputs }, request))
+    let git_inode = fs::symlink_metadata(worktree.join(".git"))
+        .map_err(|e| usage(&format!("cannot read {}: {e}", worktree.join(".git").display())))?
+        .ino();
+    let me = switch::identity(&worktree.to_string_lossy(), git_inode);
+    Ok((Context { worktree, prefix, config, slot_name, paths, output, ignored_inputs, me }, request))
 }
 
 /// Where xcodebuild, running in the slot, finds `value`. A path inside the worktree, however it is

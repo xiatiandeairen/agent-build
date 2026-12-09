@@ -13,7 +13,7 @@ agb 把当前 worktree 的内容同步进这个项目固定路径的槽（一份
 
 | 调用 | agb 做什么 |
 | --- | --- |
-| xcodebuild 带 `-scheme`（或 `-xctestrun`、`-testProductsPath`）的 build、test、archive、build-for-testing、test-without-building、analyze，或不写动作 | 在槽里编，按下面「跑一次编译」处理 |
+| xcodebuild 带 `-scheme`（或 `-xctestrun`、`-testProductsPath`）的 build、test、archive、build-for-testing、test-without-building、analyze，或不写动作 | 在槽里编，按下面「跑一次编译」处理。两段式测试的第二段写成 `agb xcodebuild test-without-building -xctestrun <build-for-testing 给的 products= 目录里的 .xctestrun> -destination ...`；按 `-scheme` 写时，只要同项目别的 worktree 在这之后编过，agb 会以 64 拒绝（否则跑到的是别人的测试），照提示改用 `-xctestrun` 或重新 build-for-testing |
 | cargo 的 build、check、test、bench、run、doc、clippy、rustc | 同上 |
 | 其余：`-list`、`-showBuildSettings`、`-version`、`-exportArchive`、`-create-xcframework`、`-resolvePackageDependencies`、只有 `clean` 的；cargo 的 fmt、add、update、`clippy --fix`、clean、metadata、install 等 | 先打一行 `agb: not a slot build; running as is: ...`，然后在当前目录原样执行，和不加 agb 一样：参数、环境、输出、退出码都是工具自己的 |
 

@@ -46,6 +46,11 @@ pub struct SlotPaths {
     pub ignored_record: PathBuf,
     /// Who the slot was last synced for (`switch::identity`); absent while a sync is under way.
     pub synced_for: PathBuf,
+    /// Whose tests are in DerivedData's products (`switch::identity`): written after a worktree's
+    /// `build-for-testing` or `test` succeeds, kept through that worktree's other builds, removed
+    /// before any other worktree's build. Absent: nobody's, so `test-without-building` by scheme is
+    /// refused, since xcodebuild would run whatever the slot holds (D3).
+    pub products_for: PathBuf,
 }
 
 pub fn slot_paths(cache_dir: &Path, name: &str) -> SlotPaths {
@@ -59,6 +64,7 @@ pub fn slot_paths(cache_dir: &Path, name: &str) -> SlotPaths {
         owner: root.join("owner"),
         ignored_record: root.join("ignored_inputs"),
         synced_for: root.join("synced_for"),
+        products_for: root.join("products_for"),
         root,
     }
 }

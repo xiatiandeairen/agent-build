@@ -93,7 +93,7 @@ G8 代码质量是贯穿的约束，不参与排序。
 | --- | --- | --- | --- |
 | D1 | 槽数 | 每个项目固定一个槽，不设上限；本机和 CI 相同 | 本机 30 天同项目编译零重叠，多槽几乎用不上 |
 | D2 | 排队与资源管控 | 交给 aq；agent-build 只用槽锁保证同一槽不被同时写 | 复用现有机制，不另造一套 |
-| D3 | 产物 | 交给调用方的东西（产物、结果包、归档、日志）放在调用方 worktree 的 `.agents/agent-build/output/`，只被这个 worktree 下次产出同类东西的运行替换；产物在槽锁内用 APFS 克隆从槽里复制过去 | 槽是同项目所有 worktree 共用的，留在槽里会被别的 worktree 的编译改写：build-for-testing 和 test-without-building 之间、编完到装上模拟器之间都会拿错二进制。克隆 Swiftfin 1.1G 产物 0.43 秒（实测）。比过：每个 worktree 一个槽（丢掉共享的增量编译）、按 worktree 改编译设置的输出目录（换 worktree 就要重新链接）、编完继续持锁到调用方用完（别人都得等）、放在 XDG 缓存里（要另做回收；放进 worktree 随 worktree 删） |
+| D3 | 产物 | 交给调用方的东西（产物、结果包、归档、日志）放在调用方 worktree 的 `.agents/agent-build/output/`，只被这个 worktree 下次产出同类东西的运行替换；产物在槽锁内用 APFS 克隆从槽里复制过去 | 槽是同项目所有 worktree 共用的，留在槽里会被别的 worktree 的编译改写：build-for-testing 和 test-without-building 之间、编完到装上模拟器之间都会拿错二进制。克隆 Swiftfin 1.1G 产物 0.43 秒（实测）。产物归属：槽里的 DerivedData 仍是共用的，不指定产物的 `test-without-building -scheme` 会直接从那里取测试包（实测：A、B 先后 build-for-testing，A 按 scheme 跑到 B 的测试、退出码 0），所以槽根目录的 `products_for` 记下槽里的测试产物是谁编的（谁的 build-for-testing 或 test 成功就写成谁；别的 worktree 任何编译之前清空），不是自己的就以 64 拒绝，指向 output 里自己的 `.xctestrun`；每次编译前删掉槽里的 `.xctestrun`，普通 build 不会把别人的一份带进 output；`-testProductsPath` 的相对路径按调用方目录补成绝对路径，产物不落进槽。比过：按 scheme 时一律拒绝（单个 worktree 正常的两段式也被挡）、自动改写成 `-xctestrun`（多个测试计划或平台时要猜选哪份）、换一个 Products 指向 output 的 DerivedData（xcodebuild 会在里面重新解析包，依赖多的工程代价未测）。比过：每个 worktree 一个槽（丢掉共享的增量编译）、按 worktree 改编译设置的输出目录（换 worktree 就要重新链接）、编完继续持锁到调用方用完（别人都得等）、放在 XDG 缓存里（要另做回收；放进 worktree 随 worktree 删） |
 | D4 | 编译前步骤 | 不提供；编译需要的东西归工程自己准备（前提 P8） | 职责边界：工程怎么准备是接入方的事 |
 | D5 | 命令形态 | 在原命令前加 `agb`（agent-build 的命令名；不用 `ab`，因为 macOS 自带 `/usr/sbin/ab`）：`agb xcodebuild …`、`agb cargo …`；只接受这两个。会编译的调用进槽，其余在调用目录原样执行（exec，先打一行提示），和不加 agb 一样 | agent 只需加一个词，不用判断哪些命令能交给 agb。比过：只接编译类、其余以 64 拒绝（agent 要记例外，被拒后去掉 agb 重试）；其余也进槽（`-list` 因注入 `-derivedDataPath` 失败，`cargo fmt` 改的是槽里的文件、下次同步就被冲掉）。判定按"会不会编译"而不按动作词：xcodebuild 不写动作时默认就是 build，只认动作词会让它在 worktree 里悄悄冷编；判错的代价不对称，漏进直通是静默冷编，误进槽是明着报错，所以直通时打一行提示 |
 | D6 | 项目名与位置 | agent-build，`~/Workspace/self/agent-build` | 直白，和 agent-verify 同一风格，不绑定语言 |
@@ -126,7 +126,7 @@ cargo 的规则见 [Cargo](#cargoagb-cargo) 一节；下面说的是进槽的 xc
 | 本机测试 | `agb xcodebuild test -scheme Modules-Package -destination 'id=…'` |
 | 从零编译 | `agb xcodebuild clean build -scheme App`（clean 交给 xcodebuild） |
 
-- 参数原样交给 xcodebuild；输出位置由工具接管：`-derivedDataPath`、`-archivePath`、`-resultBundlePath`、`-clonedSourcePackagesDirPath` 传了会被丢掉并提示。`-workspace`、`-project`、`-xctestrun` 的值是 worktree 里的绝对路径时（含经符号链接的写法），改指向槽里的同一份并提示，否则编的是 worktree 里的工程，同步白做。指向 worktree 的 `.agents/agent-build/output/` 的 `-xctestrun`（例如上一次 build-for-testing 的产物）不改指，相对路径补成绝对路径：槽里没有这份。产物、测试结果、归档、日志放在 worktree 的 `.agents/agent-build/output/`（D3），输出末尾给出各自的路径；要长期保留由调用方自己复制。
+- 参数原样交给 xcodebuild；输出位置由工具接管：`-derivedDataPath`、`-archivePath`、`-resultBundlePath`、`-clonedSourcePackagesDirPath` 传了会被丢掉并提示。`-workspace`、`-project`、`-xctestrun` 的值是 worktree 里的绝对路径时（含经符号链接的写法），改指向槽里的同一份并提示，否则编的是 worktree 里的工程，同步白做。指向 worktree 的 `.agents/agent-build/output/` 的 `-xctestrun`（例如上一次 build-for-testing 的产物）不改指，相对路径补成绝对路径：槽里没有这份。`-testProductsPath` 的相对路径同样按调用方目录补成绝对路径，测试产物不落进槽（D3）。产物、测试结果、归档、日志放在 worktree 的 `.agents/agent-build/output/`（D3），输出末尾给出各自的路径；要长期保留由调用方自己复制。
 - 终端输出：见 S5。
 - 退出码：0 成功；编译失败原样返回 xcodebuild 的退出码；原样执行时是工具自己的；64 参数错误（与 xcodebuild 自己的参数错误相同，sysexits 的 EX_USAGE）；125 同步失败（沿用 GNU env、timeout 表示"包装器自己失败"的惯例）；被信号终止为 128 + 信号号。
 
