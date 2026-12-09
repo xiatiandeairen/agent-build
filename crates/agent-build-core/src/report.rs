@@ -161,6 +161,19 @@ pub fn relocated_line(flag: &str, from: &str, to: &str) -> String {
     format!("{PREFIX} {flag} {from} is in the worktree; building the slot's copy {to}")
 }
 
+/// Before refusing `test-without-building` by scheme: the slot's test products may be another
+/// worktree's. Names this worktree's own `.xctestrun` files from its output, when it has any.
+pub fn foreign_tests_line(xctestruns: &[String]) -> String {
+    let instead = match xctestruns {
+        [] => "run build-for-testing in this worktree first".to_string(),
+        [one] => format!("pass -xctestrun {one} instead of -scheme, or run build-for-testing again"),
+        many => format!("pass -xctestrun <one of {}> instead of -scheme, or run build-for-testing again", many.join(", ")),
+    };
+    format!(
+        "{PREFIX} refused: the slot's test products are not this worktree's (another worktree built in the slot since this one's last build-for-testing, or it never built for testing); {instead}"
+    )
+}
+
 pub fn waiting_line(owner: &str) -> String {
     format!("{PREFIX} waiting for the slot: {owner}")
 }
@@ -191,6 +204,17 @@ pub fn exit_code(outcome: Outcome) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A14.1
+    #[test]
+    fn a_refused_test_run_names_this_worktrees_xctestrun() {
+        let none = foreign_tests_line(&[]);
+        assert!(none.starts_with("agb: refused: ") && none.ends_with("run build-for-testing in this worktree first"), "{none}");
+        let one = foreign_tests_line(&["/w/o/Products/A.xctestrun".to_string()]);
+        assert!(one.contains("pass -xctestrun /w/o/Products/A.xctestrun instead of -scheme"), "{one}");
+        let two = foreign_tests_line(&["/o/A.xctestrun".to_string(), "/o/B.xctestrun".to_string()]);
+        assert!(two.contains("<one of /o/A.xctestrun, /o/B.xctestrun>") && !two.contains('\n'), "{two}");
+    }
 
     // A7.1
     #[test]

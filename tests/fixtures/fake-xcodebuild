@@ -23,6 +23,10 @@ if [ -n "$FAKE_PRODUCT" ]; then # build a product holding this text, as Xcode wo
   prev=""; for a in "$@"; do [ "$prev" = "-derivedDataPath" ] && dd="$a"; prev="$a"; done
   mkdir -p "$dd/Build/Products/Debug/App.app" && echo "$FAKE_PRODUCT" > "$dd/Build/Products/Debug/App.app/App"
 fi
+if [ -n "$FAKE_XCTESTRUN" ]; then # build tests saying this text, with the .xctestrun Xcode writes beside the products
+  prev=""; for a in "$@"; do [ "$prev" = "-derivedDataPath" ] && dd="$a"; prev="$a"; done
+  mkdir -p "$dd/Build/Products" && echo "$FAKE_XCTESTRUN" > "$dd/Build/Products/App_macosx.xctestrun"
+fi
 if [ -n "$FAKE_DYLIB" ]; then # an app that loads a dynamic package saying this text, through SwiftPM's run path into DerivedData
   prev=""; for a in "$@"; do [ "$prev" = "-derivedDataPath" ] && dd="$a"; prev="$a"; done
   p="$dd/Build/Products/Debug"; mkdir -p "$p/PackageFrameworks" "$p/App.app"

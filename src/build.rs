@@ -5,7 +5,7 @@ use crate::app::{self, Context};
 use agent_build_core::args::{self, Action, Outputs};
 use agent_build_core::json::{self, Json};
 use agent_build_core::report::{self, Outcome, Summary};
-use agent_build_core::route::Tool;
+use agent_build_core::route::{SlotBuild, Tool};
 use agent_build_core::xcresult::{self, Severity};
 use agent_build_core::{config, output, project};
 use agent_build_sys::lock::SlotLock;
@@ -20,7 +20,47 @@ use std::time::Instant;
 /// Lines of raw output shown when a failed build left no result bundle to read.
 const TAIL: usize = 30;
 
+/// Refuses `test-without-building` by scheme unless the slot's test products are this worktree's
+/// (`SlotPaths::products_for`): xcodebuild would take whatever tests the slot's DerivedData holds.
+/// Runs under the slot lock, before the sync.
+pub fn refuse(ctx: &Context, request: &SlotBuild) -> Option<Outcome> {
+    let SlotBuild::Xcodebuild(inv) = request else { return None };
+    if !inv.tests_slot_products || fs::read_to_string(&ctx.paths.products_for).ok().as_deref() == Some(ctx.me.as_str()) {
+        return None;
+    }
+    let mut own: Vec<String> = fs::read_dir(&ctx.output.products)
+        .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "xctestrun")).map(|p| text(&p)).collect())
+        .unwrap_or_default();
+    own.sort();
+    eprintln!("{}", report::foreign_tests_line(&own));
+    Some(Outcome::Usage)
+}
+
+/// Before a run that builds: whose test products the slot holds stops being anyone's unless it
+/// is this worktree's (it is written back when this run builds tests and succeeds), and every
+/// `.xctestrun` goes, so a build that makes none does not hand on another worktree's to its
+/// caller's output. Under the slot lock.
+fn claim_products(ctx: &Context, inv: &args::Invocation) -> std::io::Result<()> {
+    if !inv.builds {
+        return Ok(());
+    }
+    if fs::read_to_string(&ctx.paths.products_for).ok().as_deref() != Some(ctx.me.as_str()) {
+        sync::remove(&ctx.paths.products_for)?;
+    }
+    let products = ctx.paths.derived_data.join("Build").join("Products");
+    for e in fs::read_dir(&products).map(|d| d.flatten().collect::<Vec<_>>()).unwrap_or_default() {
+        if e.path().extension().is_some_and(|x| x == "xctestrun") {
+            fs::remove_file(e.path())?;
+        }
+    }
+    Ok(())
+}
+
 pub fn run(ctx: &Context, inv: &args::Invocation, lock: &SlotLock, sync_secs: f64) -> Outcome {
+    if let Err(e) = claim_products(ctx, inv) {
+        eprintln!("agb: cannot clear the slot's test products: {e}");
+        return Outcome::SyncFailed;
+    }
     let out = &ctx.output;
     let archive = out.dir.join(args::archive_name(inv.scheme.as_deref()));
     if let Err(e) = deliver::prepare(out, &replaced(ctx, inv)) {
@@ -61,6 +101,11 @@ pub fn run(ctx: &Context, inv: &args::Invocation, lock: &SlotLock, sync_secs: f6
         }
     };
     let ok = outcome == Outcome::Built(0);
+    if ok && inv.builds_tests {
+        if let Err(e) = fs::write(&ctx.paths.products_for, &ctx.me) {
+            eprintln!("agb: cannot record whose test products the slot holds: {e}");
+        }
+    }
     finish(ctx, inv, &Run { tail: &tail, archive: &archive, ok, sync_secs, build_secs, log: &log_shown });
     outcome
 }

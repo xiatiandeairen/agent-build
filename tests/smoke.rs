@@ -165,6 +165,20 @@ fn package_tests_in_the_package_directory_name_failures_and_leave_the_app_build_
     assert!(warm.stderr().contains(" miss=0 "), "testing the package made the app build recompile: {}", warm.all());
 }
 
+fn by_scheme(w: &World, dir: &Path) -> Run {
+    let args = [
+        "xcodebuild",
+        "test-without-building",
+        "-project",
+        "SampleApp.xcodeproj",
+        "-scheme",
+        "CoreTests",
+        "-destination",
+        "platform=macOS",
+    ];
+    real(w, dir, &args)
+}
+
 // A14
 #[test]
 #[ignore = "runs the real xcodebuild; use `just smoke`"]
@@ -212,6 +226,16 @@ fn tests_built_once_run_later_from_their_xctestrun_whatever_another_worktree_bui
     assert!(line_value(&failing.stderr(), "results").is_some_and(|p| p.exists()), "{}", failing.all());
     let passing = run(&b, &sound);
     assert_eq!(passing.code(), 0, "B ran A's tests: {}", passing.all());
+
+    // By scheme, xcodebuild takes the tests from the slot's DerivedData, which holds B's.
+    let refused = by_scheme(&w, &a);
+    assert_eq!(refused.code(), 64, "A ran the slot's tests, B's: {}", refused.all());
+    let says = refused.stderr().lines().find(|l| l.starts_with("agb: refused: ")).map(str::to_string).unwrap_or_default();
+    assert!(says.contains(&format!("-xctestrun {}", broken.display())), "{}", refused.all());
+    build_for_testing(&a);
+    let own = by_scheme(&w, &a);
+    assert_eq!(own.code(), 65, "A did not run its own tests: {}", own.all());
+    assert!(own.stderr().lines().any(|l| l.starts_with("agb: test failed: ") && l.contains("testAddition")), "{}", own.all());
 }
 
 // A17
