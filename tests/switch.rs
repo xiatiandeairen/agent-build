@@ -133,3 +133,39 @@ fn nested_repositories_are_still_not_synced_nor_removed() -> TestResult {
     assert!(!slot.join("Other").exists(), "b's nested repository was synced");
     Ok(())
 }
+
+// A30.6
+#[test]
+fn generated_paths_the_project_keeps_survive_a_switch_untouched() -> TestResult {
+    let w = World::new("switch-keep");
+    let (a, b) = two_worktrees(&w);
+    let config = format!("{DECLARED}keep_generated:\n  - venv\n  - External/SDK/Old.xcframework\n");
+    for wt in [&a, &b] {
+        write(&wt.join(".agents/agent-build/config.yaml"), &config);
+    }
+    declare(&a, "from a\n");
+    assert_eq!(w.build(&a, &[]).code(), 0);
+    let slot = w.slot_src();
+    for rel in LEFT_BY_A {
+        write(&slot.join(rel), "made by a's build\n");
+    }
+    let kept = ["venv/bin/python", "External/SDK/Old.xcframework/Old"];
+    let before: Vec<_> = kept.iter().map(|k| (ctime(&slot.join(k)), fs::metadata(slot.join(k)).map(|m| m.ino()).ok())).collect();
+
+    declare(&b, "from b\n");
+    let r = w.build(&b, &[]);
+    assert_eq!(r.code(), 0, "{}", r.all());
+    let after: Vec<_> = kept.iter().map(|k| (ctime(&slot.join(k)), fs::metadata(slot.join(k)).map(|m| m.ino()).ok())).collect();
+    assert_eq!(after, before, "a kept path was removed, rewritten or copied");
+    for rel in ["App/Bindings.generated", "Vendor/Other/stale.a", "External/SDK/build/out.o"] {
+        assert!(!slot.join(rel).exists(), "{rel} is not kept, yet it survived the switch");
+    }
+    let line = r.stderr().lines().find(|l| l.starts_with("agb: kept 2 generated paths made by ")).map(String::from).unwrap_or_default();
+    assert!(line.contains("/app's build") && line.ends_with(": venv, External/SDK/Old.xcframework"), "{}", r.all());
+
+    // The same worktree again: nothing changes hands, so nothing is reported.
+    let r = w.build(&b, &[]);
+    assert_eq!(r.code(), 0, "{}", r.all());
+    assert!(!r.stderr().contains("agb: kept"), "{}", r.all());
+    Ok(())
+}

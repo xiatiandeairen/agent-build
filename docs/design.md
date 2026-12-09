@@ -99,7 +99,7 @@ G8 代码质量是贯穿的约束，不参与排序。
 | D6 | 项目名与位置 | agent-build，`~/Workspace/self/agent-build` | 直白，和 agent-verify 同一风格，不绑定语言 |
 | D7 | 技术选型 | Rust，照搬 agent-quay 的工程骨架（core / sys / 二进制三层、clippy deny、just check），零第三方依赖 | 以后扩到 Rust 和 Linux CI；复用你现有的骨架 |
 | D8 | 配置 | 全局只有 `cache_limit` 一项（XDG、YAML 平铺键值），不理解项目 | G7；配置不理解项目概念 |
-| D9 | 被 git 忽略的编译输入（P8） | 项目在提交进仓库的 `.agents/agent-build/config.yaml` 里声明，同步时与被跟踪的文件同样对待；没声明的在编译失败时点名 | 槽的正确性是"在槽里编和在 worktree 里编结果一样"，被忽略的输入是唯一的缺口；只有项目知道哪些被忽略的文件是输入，所以由项目声明（同 Docker 构建上下文、Bazel 声明输入）。比过：全复制被忽略文件（会带进 DerivedData、`node_modules`，又慢又编出过时结果）、在槽里跑生成脚本（D4，越界） |
+| D9 | 被 git 忽略的编译输入（P8） | 项目在提交进仓库的 `.agents/agent-build/config.yaml` 里声明，同步时与被跟踪的文件同样对待；没声明的在编译失败时点名。编译在槽里生成、可以跨 worktree 留用的，列在同一文件的 `keep_generated`（S2） | 槽的正确性是"在槽里编和在 worktree 里编结果一样"，被忽略的输入是唯一的缺口；只有项目知道哪些被忽略的文件是输入，所以由项目声明（同 Docker 构建上下文、Bazel 声明输入）。比过：全复制被忽略文件（会带进 DerivedData、`node_modules`，又慢又编出过时结果）、在槽里跑生成脚本（D4，越界） |
 | D10 | 产物里指向槽的 rpath | 发布产物时，把 output 副本里指向 `<槽>/DerivedData/Build/Products` 的 rpath 改成指向槽里的短软链 `<槽>/out/<worktree 哈希>`，软链指向这个 worktree 的 `output/Products`，再按原来的方式重签（ad-hoc 的用 ad-hoc，证书签的用同一张证书）；只改能在本机运行的产物，只在被指向的目录里真有东西时才改（S7） | SwiftPM 给依赖动态包的 target 在 Debug 下加一条写死槽路径的 rpath（`$(BUILT_PRODUCTS_DIR)/PackageFrameworks`），排在 `@executable_path/Frameworks` 前面；不改的话，装到模拟器上的包、在本机运行的 macOS 产物会加载槽里别的 worktree 刚编的动态库，D3 的承诺不成立（实测：A 的包打印了 B 的版本；设了开发团队的 macOS Debug 产物由 Xcode 用 Apple Development 证书签，同样如此，2026-12-09）。test-without-building 不受影响：Xcode 写进 `.xctestrun` 的 `DYLD_FRAMEWORK_PATH` 含 `__TESTROOT__/<配置>/PackageFrameworks`，dyld 先查它再查 rpath（实测：槽里是 B 的库时，A 的测试仍加载 A 的）。比过：改成 `@loader_path` 相对路径（`simctl install` 只拷 `.app`，旁边的 `PackageFrameworks` 不在，实测加载失败）、直接写 worktree 的绝对路径（头部余量放不下：matrx-ios 主程序只剩 32 字节，实测）、链接时加 `-headerpad_max_install_names`（全部重新链接、改项目设置）、软链放缓存根目录（要另做回收；放槽里随槽删） |
 
 ## 对外接口
@@ -145,9 +145,11 @@ cache_limit: 20G    # 每个项目的编译缓存上限（二进制单位，1G =
 
 ```yaml
 # <仓库根目录>/.agents/agent-build/config.yaml，由项目提交进仓库；从 worktree 读取
-ignored_inputs:      # 编译需要、但被 git 忽略的路径（文件或目录），相对仓库根目录
+ignored_inputs:      # 编译需要、但被 git 忽略的路径（文件或目录），相对仓库根目录；从 worktree 镜像进槽
   - rust-core/build/
   - App/Generated.swift
+keep_generated:      # 编译在槽里生成、换 worktree 时不清的被忽略路径（S2）；与 ignored_inputs 不能相同或互相包含
+  - Vendor/SDK.xcframework
 ```
 
 - 只有这一个键，只属于这个项目，全局配置仍然不理解项目。
@@ -216,13 +218,14 @@ build 和 test 走同一条流程，共 6 步；每步对应下面一个机制�
 ### S2 同步（G1、G5）
 
 - **选择**：新槽从本机仓库克隆，不联网 → 缺提交时从调用方仓库 fetch → 强制切到该提交 → 清掉多余文件 → 未提交改动按内容、可执行位、符号链接比较，只写不同的文件 → 子模块按调用方 worktree 的状态递归镜像（没初始化的就不初始化，不联网）→ 项目声明的被忽略路径镜像进槽（D9），和未提交改动一样按内容、可执行位、符号链接比较，只写不同的文件，写入时用当前时间。不按大小和修改时间跳过：槽由多个 worktree 共用，两个 worktree 的同名文件大小、修改时间相同而内容不同时会被漏掉；把 worktree 的修改时间带进槽，又会让比上次编译还旧的输入被 cargo 和 Swift 编译器当成没变（两者都只重编比上次编译新的输入；实测两种情况都编出上一个 worktree 的结果，A11.4）。
-- **换 worktree 时清被忽略文件**：槽这次要同步的 worktree 和上次同步完成的不是同一个（路径不同，或同一路径下是新的克隆：`.git` 的 inode 不同），就在槽和每个初始化了的子模块（含嵌套）里删掉被 git 忽略、又没声明的文件，再镜像声明过的。于是换 worktree 后槽的 `source/` = 这个 worktree 的干净检出 + 它声明的被忽略输入。同一个 worktree 连续编译不清：它自己编出来的被忽略文件（生成代码、venv、`build/`）保留，增量照常。
+- **换 worktree 时清被忽略文件**：槽这次要同步的 worktree 和上次同步完成的不是同一个（路径不同，或同一路径下是新的克隆：`.git` 的 inode 不同），就在槽和每个初始化了的子模块（含嵌套）里删掉被 git 忽略、又没列在 `ignored_inputs` 或 `keep_generated` 里的文件，再镜像声明过的。于是换 worktree 后槽的 `source/` = 这个 worktree 的干净检出 + 它声明的被忽略输入。同一个 worktree 连续编译不清：它自己编出来的被忽略文件（生成代码、venv、`build/`）保留，增量照常。
   - 清单来自 `git ls-files --others --ignored --exclude-standard --directory`，整个被忽略的目录折叠成一行；声明的路径在这样的目录里时，逐层往下只删声明路径以外的。声明的路径和它里面的东西不删，交给 D9 的镜像按内容核对，没变的不重写（几 GB 的 SDK 换 worktree 也不重拷，只重读）。
   - 被忽略的独立嵌套仓库 git 不列出，不删（N14）；`source/` 以外的 `DerivedData/`、`CompilationCache/`、`target/` 不动。
   - 构建脚本重跑：清理删掉了东西（或槽、子模块被重建，或没有同步记录）时，把槽和各子模块里被跟踪的 `Cargo.toml` 所属包的构建脚本（`[package] build` 指定的，默认 `build.rs`）的修改时间设为当前时间。原因：构建脚本往源码树写的被忽略文件（swift-bridge 的 `generated/`、cbindgen 的头文件）被清掉了，Cargo 记它已经跑过的记录却留在 `target/`；Cargo 只在 `rerun-if-changed` 列出的文件缺失或变新、或脚本本身变了时重跑，没列出生成物的脚本就不再生成，此后每次编译都失败（同一提交换 worktree 实测；直接用 Cargo、两个 worktree 共用 `CARGO_TARGET_DIR` 也一样）。让脚本变新是 Cargo 文档里重跑脚本的方式（"the script will be re-run after it has been recompiled"），不碰 `target/` 内部布局。代价：这些包和依赖它们的包重编一次；构建脚本只写 `OUT_DIR`（Cargo 的要求）的工程源码树里没有被忽略的生成物，清理删不到东西，不付这个代价（A30.5）。包清单用 `git ls-files` 取，不跑 `cargo metadata`（它可能联网、要拿锁）。比过：删 `target/` 里这些包的构建脚本指纹（依赖 Cargo 内部布局）；只写进前提（用户没有可用的恢复办法：worktree 里 touch 不会同步过来，声明也无效）；编译失败后再重跑（盖不住生成物给 Xcode 用、Cargo 本身编过的情况）。Xcode 一侧的同类写法——脚本阶段只声明 DerivedData 里的 stamp、往源码树写的文件不声明——不处理：直接用 xcodebuild 冷编或删掉生成文件后也编不过，Xcode 会报 `Did you forget to declare this file as an output of a script phase`；把生成文件声明成输出、或不声明输出（每次都跑）、或 scheme pre-action 都能补回。
+  - 保留的生成物（`keep_generated`）：项目列出的、编译在槽里生成的被忽略路径，换 worktree 时原样留下，不删、不重写，agb 也不镜像它们；其余照清。列进来的条件是生成它的步骤自己核对"这份对当前提交是否有效"，无效就重做（例如下载脚本比对版本文件）：正确性由项目担保，列错就是下面"为什么"里那类串用。换手时留下了东西就输出一行 `agb: kept N generated paths made by <上一个 worktree>'s build (...)`，编错时能顺着查到。为什么：清掉再生成时，生成步骤给文件新的修改时间，Xcode 按修改时间判断输入变了，下游整批重编，与内容是否相同无关。matrx-ios 实测：编译前脚本重新放出 12 个会议 SDK xcframework 并重做模拟器切片后，R100 多 12 个 ProcessXCFramework、约 870 个 SwiftCompile，比同 worktree 不改再编多 40～50 秒；只改修改时间（`touch`）也一样，修改时间不变、inode 变了（`ditto` 复制）则不重编。比过：默认不清、列出要清的（黑名单）——列漏的后果是编错而不是变慢，而生成物有哪些往往列不全，新项目零配置就可能编错；让项目把生成步骤改成产出修改时间稳定的文件——能根治也不依赖 agb，但要改项目脚本，项目改不了生成器时（第三方脚本）没有办法；按 worktree 分别保存再恢复——DerivedData 是共享的，比较的是上一个 worktree 留下的文件，恢复自己的那份照样重编。
   - 中断：`synced_for` 在动槽之前删掉，整个同步（含 D9 镜像）完成后才写回；同步半途中断，下一次不管谁来都会清。没有记录的老槽第一次运行也清一次。
   - 为什么：同步原来只清未跟踪文件（`git clean -ffd` 不带 `-x`），上一个 worktree 编出来的被忽略文件留在槽里，下一个 worktree 悄悄用上（matrx-ios：App scheme 的 pre-action 把 Rust 绑定生成到被忽略的 `core_ffi.swift` 和 `MXCoreFFI.xcframework`，另一个 worktree 编 `Modules-Package` 测试不跑这个 pre-action，用了槽里的旧绑定，报 15 个 `Cannot find type`）。比过：只在编译失败时报出来（大多是噪音，且编过了的错结果报不出来）、按 worktree 分别保存被忽略文件再恢复（机制太重，等实测切换代价大了再考虑）。
-  - 代价：换 worktree 后第一次编译要重新生成项目自己的生成物（matrx-ios 是 pre-action 重新出 Rust 产物、RCodeGen 重装 venv、各包的 `.swiftpm/` 重建），耗时未测；同一 worktree 连续编译不受影响。列被忽略文件的开销和一次 `git status` 同量级，只在换 worktree 时付。
+  - 代价：换 worktree 后第一次编译要重新生成项目自己的生成物（matrx-ios 是 pre-action 重新出 Rust 产物、RCodeGen 重装 venv、各包的 `.swiftpm/` 重建），生成物修改时间变了的下游会重编（matrx-ios R100 多 40～50 秒，见上条），列进 `keep_generated` 的不付这份代价；同一 worktree 连续编译不受影响。列被忽略文件的开销和一次 `git status` 同量级，只在换 worktree 时付。
 - **开销**：每次同步读两边的声明文件比较，耗时随文件个数增长，和总大小关系不大（release 构建、文件已在系统缓存里，实测）：matrx-ios 的 10 个文件、131MB 每次 0.1 秒；meeting-sdk-ios 的 276 个文件、429MB 每次 0.2～0.5 秒；合成的 10 万个文件、约 500MB 每次 33～91 秒。真有上万文件的声明目录时，再用那个目录实测，在并行读和另存一份同步记录（按源文件的 inode、ctime 等核对，写入仍用当前时间）之间选。
 - **比过的候选**：每次全量拷贝（会改所有文件的修改时间，增量失效）；git worktree（受调用方 worktree 删除影响）。
 - **出错与恢复**：同步失败（例如磁盘满）→ 退出码 125，不编译；下次同步先强制切换再清理，槽不会卡在半同步状态。
@@ -282,7 +285,7 @@ agb: failed slot=my-app-1a2b3c4d sync=1.1s build=35.9s cache hit=46 miss=23 erro
 
 - 没有 `config.yaml` 时：`cache_limit` = 20G，每个项目。
 - 20G 的来源：Swiftfin 冷编一次缓存约 3.1G（实测），20G 约能装下 6 个分支的编译结果；是假设，按价值验证和实际使用的数据再调。
-- 全局配置不按项目区分；项目只能在自己仓库的 `.agents/agent-build/config.yaml` 里声明被忽略的编译输入（D9），编译前需要准备的东西仍归工程自己（D4）。
+- 全局配置不按项目区分；项目只能在自己仓库的 `.agents/agent-build/config.yaml` 里声明被忽略的编译输入和换 worktree 时保留的生成物（D9），编译前需要准备的东西仍归工程自己（D4）。
 
 ### S7 产物与槽解耦（D3、D10）
 

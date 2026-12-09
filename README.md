@@ -219,6 +219,13 @@ ignored_inputs:
   - App/Generated.swift
 ```
 
+Ignored files a build generates in the slot are cleared when another worktree builds there (see the FAQ below). When regenerating them is expensive and the step that makes them checks they are current for the commit being built (a download script comparing a version file, say), list them under `keep_generated` in the same file; they then stay as they are across worktrees, and agb names them in an `agb: kept …` line when it does. A path cannot be under both lists.
+
+```yaml
+keep_generated:
+  - Vendor/SDK.xcframework
+```
+
 ## How it works
 
 ```mermaid
@@ -275,7 +282,7 @@ Yes. Builds of the same project take turns in its slot; different projects build
 <details>
 <summary><b>My build needs a generated file that git ignores. Why does it fail in the slot?</b></summary>
 
-The slot gets the worktree's files, uncommitted changes included, except the ones git ignores. List the ignored inputs in `.agents/agent-build/config.yaml` (see [Configuration](#configuration)); when the error mentions the missing file's path, agb tells you which one it is. Ignored files a build makes in the slot (generated code, a virtualenv) stay while the same worktree builds again, and are cleared when another worktree builds, so one worktree never picks up another's generated files; the first build after a switch regenerates them.
+The slot gets the worktree's files, uncommitted changes included, except the ones git ignores. List the ignored inputs in `.agents/agent-build/config.yaml` (see [Configuration](#configuration)); when the error mentions the missing file's path, agb tells you which one it is. Ignored files a build makes in the slot (generated code, a virtualenv) stay while the same worktree builds again, and are cleared when another worktree builds, so one worktree never picks up another's generated files; the first build after a switch regenerates them, unless they are listed under `keep_generated`.
 </details>
 
 <details>

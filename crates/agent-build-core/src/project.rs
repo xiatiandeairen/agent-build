@@ -1,13 +1,16 @@
 //! `.agents/agent-build/` at the root of a worktree: what agb keeps for this project and this worktree.
 //!
-//! `config.yaml` lists the git-ignored paths the build needs (precondition P8). Owned and committed
-//! by the project; the global config stays project-agnostic. Same minimal YAML subset as the
-//! config, plus one block list:
+//! `config.yaml` lists the git-ignored paths the build needs (precondition P8), and the git-ignored
+//! paths a build generates in the slot that may stay when another worktree takes the slot. Owned
+//! and committed by the project; the global config stays project-agnostic. Same minimal YAML
+//! subset as the config, plus block lists:
 //!
 //! ```yaml
-//! ignored_inputs:
+//! ignored_inputs:        # mirrored from the worktree into the slot
 //!   - rust-core/build/
 //!   - App/Generated.swift
+//! keep_generated:        # made in the slot by the build; kept across worktrees
+//!   - Vendor/SDK.xcframework
 //! ```
 //!
 //! `output/` holds what a run hands to its caller. The slot is shared by every worktree, so
@@ -48,10 +51,30 @@ pub fn output(worktree: &Path) -> Output {
     }
 }
 
-/// Paths relative to the repository root, without a trailing `/`.
-pub fn parse(text: &str) -> Result<Vec<String>, ConfigError> {
-    let mut inputs = Vec::new();
-    let mut in_list = false;
+/// The project file. Paths are relative to the repository root, without a trailing `/`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Project {
+    /// Git-ignored paths the build needs, mirrored from the worktree (P8).
+    pub ignored_inputs: Vec<String>,
+    /// Git-ignored paths the build makes in the slot that are not cleared when another worktree
+    /// syncs (`switch`): the project vouches that whatever makes them checks they are current for
+    /// the commit being built (a download script comparing a version file, say) and redoes them if not.
+    pub keep_generated: Vec<String>,
+}
+
+impl Project {
+    /// The ignored paths a switch leaves in the slot: the declared inputs and the kept outputs.
+    pub fn not_cleared(&self) -> Vec<String> {
+        self.ignored_inputs.iter().chain(&self.keep_generated).cloned().collect()
+    }
+}
+
+const KEYS: [&str; 2] = ["ignored_inputs", "keep_generated"];
+
+pub fn parse(text: &str) -> Result<Project, ConfigError> {
+    let mut project = Project::default();
+    let mut list: Option<&str> = None;
+    let mut lines = Vec::new();
     for (i, raw) in text.lines().enumerate() {
         let line = i + 1;
         let err = |message: &str| ConfigError { line, message: message.to_string() };
@@ -60,23 +83,49 @@ pub fn parse(text: &str) -> Result<Vec<String>, ConfigError> {
             continue;
         }
         if let Some(item) = content.trim_start().strip_prefix("- ").filter(|_| content.starts_with([' ', '\t'])) {
-            if !in_list {
-                return Err(err("a list item must follow `ignored_inputs:`"));
-            }
-            inputs.push(relative_path(unquote(item.trim())).map_err(|m| err(&m))?);
+            let into = match list {
+                Some("ignored_inputs") => &mut project.ignored_inputs,
+                Some(_) => &mut project.keep_generated,
+                None => return Err(err("a list item must follow `ignored_inputs:` or `keep_generated:`")),
+            };
+            let path = relative_path(unquote(item.trim())).map_err(|m| err(&m))?;
+            lines.push((path.clone(), line));
+            into.push(path);
             continue;
         }
         if content.starts_with([' ', '\t', '-']) {
-            return Err(err("expected `ignored_inputs:` followed by indented `- path` lines"));
+            return Err(err("expected `ignored_inputs:` or `keep_generated:` followed by indented `- path` lines"));
         }
         match content.split_once(':').map(|(k, v)| (k.trim(), v.trim())) {
-            Some(("ignored_inputs", "")) => in_list = true,
-            Some(("ignored_inputs", _)) => return Err(err("write each path on its own `- path` line under `ignored_inputs:`")),
-            Some((other, _)) => return Err(err(&format!("unknown key `{other}` (known: ignored_inputs)"))),
+            Some((key, "")) if KEYS.contains(&key) => list = KEYS.into_iter().find(|k| *k == key),
+            Some((key, _)) if KEYS.contains(&key) => return Err(err(&format!("write each path on its own `- path` line under `{key}:`"))),
+            Some((other, _)) => return Err(err(&format!("unknown key `{other}` (known: {})", KEYS.join(", ")))),
             None => return Err(err("expected `key:`")),
         }
     }
-    Ok(inputs)
+    overlap(&project, &lines)?;
+    Ok(project)
+}
+
+/// A kept path may not be a declared input, sit inside one or hold one: the mirror would overwrite
+/// what the slot's build made, or clearing would decide one path two ways.
+fn overlap(project: &Project, lines: &[(String, usize)]) -> Result<(), ConfigError> {
+    for kept in &project.keep_generated {
+        if let Some(input) = project.ignored_inputs.iter().find(|i| same_or_nested(i, kept)) {
+            let line = lines.iter().rev().find(|(p, _)| p == kept).map_or(0, |(_, l)| *l);
+            return Err(ConfigError {
+                line,
+                message: format!(
+                    "`{kept}` is under keep_generated and overlaps `{input}` under ignored_inputs; a path is either mirrored from the worktree or made in the slot"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn same_or_nested(a: &str, b: &str) -> bool {
+    a == b || a.strip_prefix(b).is_some_and(|r| r.starts_with('/')) || b.strip_prefix(a).is_some_and(|r| r.starts_with('/'))
 }
 
 /// A path inside the repository: relative, no `..`, not the root itself.
@@ -118,9 +167,9 @@ mod tests {
     // A11.1
     #[test]
     fn reads_the_list_of_ignored_inputs_and_rejects_anything_else_with_a_line_number() {
-        assert_eq!(parse("").unwrap(), Vec::<String>::new());
+        assert_eq!(parse("").unwrap(), Project::default());
         let text = "# what the build needs\nignored_inputs:\n  - rust-core/build/\n  - \"App/Gen erated.swift\"  # spaces\n";
-        assert_eq!(parse(text).unwrap(), ["rust-core/build", "App/Gen erated.swift"]);
+        assert_eq!(parse(text).unwrap().ignored_inputs, ["rust-core/build", "App/Gen erated.swift"]);
         let line_of = |t: &str| parse(t).unwrap_err().line;
         assert_eq!(line_of("ignored_inputs:\n  - /abs\n"), 2);
         assert_eq!(line_of("ignored_inputs:\n  - a/../../b\n"), 2);
@@ -130,6 +179,25 @@ mod tests {
         assert_eq!(line_of("ignored_inputs:\n- a\n"), 2);
         assert_eq!(line_of("ignored_inputs:\n  - a\nslots: 3\n"), 3);
         assert!(parse("cache_limit: 1G").unwrap_err().message.contains("unknown key `cache_limit`"));
+    }
+
+    // A30.7
+    #[test]
+    fn reads_the_paths_kept_across_worktrees_and_refuses_ones_that_overlap_declared_inputs() {
+        let text = "ignored_inputs:\n  - Libraries/\nkeep_generated:\n  - Vendor/SDK.xcframework/\n  - venv\nignored_inputs:\n  - gen\n";
+        let p = parse(text).unwrap();
+        assert_eq!(p.ignored_inputs, ["Libraries", "gen"]);
+        assert_eq!(p.keep_generated, ["Vendor/SDK.xcframework", "venv"]);
+        assert_eq!(p.not_cleared(), ["Libraries", "gen", "Vendor/SDK.xcframework", "venv"]);
+        let line_of = |t: &str| parse(t).unwrap_err().line;
+        assert_eq!(line_of("keep_generated:\n  - ../x\n"), 2);
+        assert_eq!(line_of("keep_generated: x\n"), 1);
+        for (kept, input) in [("gen", "gen"), ("gen/sub", "gen"), ("gen", "gen/sub")] {
+            let e = parse(&format!("ignored_inputs:\n  - {input}\nkeep_generated:\n  - a\n  - {kept}\n")).unwrap_err();
+            assert_eq!(e.line, 5, "{kept} vs {input}");
+            assert!(e.message.contains("overlaps"), "{}", e.message);
+        }
+        assert!(parse("ignored_inputs:\n  - gen\nkeep_generated:\n  - generated\n").is_ok(), "only a name prefix");
     }
 
     // A19

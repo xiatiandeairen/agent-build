@@ -27,7 +27,7 @@ clean 原样执行，清的是 worktree 自己的，不碰槽；编译结果不�
 2. 按「输出和退出码」处理 stderr 里的行：先看编译器格式的错误和 `agb: test failed:`，再看最后一行汇总。`cargo run`、`bench` 的程序输出原样在 stdout。完成判据：汇总行是 `agb: ok`；或每个错误、每个失败的测试都已在 worktree 里修掉并重新编过。
 3. 要用产物时，从 `agb: products=`、`agb: archive=` 给的路径取。它们在这个 worktree 的 `.agents/agent-build/output/` 下（xcodebuild 在 `Products/`；cargo 在 `target/`，路径与 target 目录里相同，如 `target/debug/libfoo.a`），只会被这个 worktree 下一次产出同类东西的运行替换；要长期留的复制出来。cargo 只有 `build`、`rustc` 交产物，只交本项目的库和程序（`.a`、`.dylib`、可执行文件），`check`、`test` 不动上次的产物。完成判据：拿到了要用的产物路径。
 
-改代码只在 worktree 里改：槽每次运行都会被同步成 worktree 的样子，在槽里改的东西下一次就没了。换了 worktree，槽里上一个 worktree 编出来的被 git 忽略的文件（生成代码、venv 等）会被清掉，只留这个 worktree 在 `ignored_inputs` 里声明的；所以换 worktree 后第一次编译会重新跑生成步骤，较慢，属正常。
+改代码只在 worktree 里改：槽每次运行都会被同步成 worktree 的样子，在槽里改的东西下一次就没了。换了 worktree，槽里上一个 worktree 编出来的被 git 忽略的文件（生成代码、venv 等）会被清掉，只留这个 worktree 在 `ignored_inputs` 里声明的和 `keep_generated` 里列出的；所以换 worktree 后第一次编译会重新跑生成步骤，较慢，属正常。重新生成很慢、且生成步骤自己会核对版本的路径，可以提议项目把它列进 `keep_generated`（不要自己替项目判断它安全）。
 
 ## 输出和退出码
 
@@ -44,6 +44,7 @@ xcodebuild、cargo 的完整输出写进日志，终端只有 agb 整理过的�
 | `agb: rebuilt: <包>, ...` | cargo：这次重编了本项目哪些包 | 时间花在这些包上；同一提交在别的 worktree 编过时应当没有这行 |
 | `agb: phases resolve=… graph=… plan=… execute=…` | xcodebuild：各阶段耗时 | 要提速时按 [speed.md](speed.md) 解读 |
 | `agb: the build needs files that are in the worktree but not in the slot; ...`，下面跟 `ignored_inputs:` 和 `  - <路径>` 几行 | 编译要的被 git 忽略的文件没声明，槽里没有，所以编译失败 | 把这几行原样追加到仓库根的 `.agents/agent-build/config.yaml`（这个文件提交进仓库），再跑一次 |
+| `agb: kept N generated paths made by <worktree>'s build ...` | 换了 worktree，项目 `keep_generated` 里列出的生成物是上一个 worktree 的编译留下的，这次原样用上 | 无需处理；编错且错误涉及这些路径时，告诉用户：可能是这条路径的生成步骤没核对版本，不该列进 `keep_generated` |
 | `agb: uncached Swift: ...`、`agb: rewritten by the build: ...` | 工程设置让编译变慢，后面点名 target 或文件，并说该怎么改 | 照行内说的改，细节按 [speed.md](speed.md) 处理 |
 | `agb: top misses: <target> <次数>, ...` | xcodebuild：缓存未命中最多的 target | 首次编译或改了这些 target 时属正常；切回编过的提交仍很多时，按 [speed.md](speed.md) 查 |
 | `agb: ignored -derivedDataPath ...`、`agb: ignored --target-dir ...` 等 | 输出位置参数被丢掉 | 无需处理 |

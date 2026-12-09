@@ -219,6 +219,13 @@ ignored_inputs:
   - App/Generated.swift
 ```
 
+编译在槽里生成的被忽略文件，换另一个 worktree 来编时会被清掉（见下面的常见问题）。重新生成代价大、而生成它的步骤自己会核对"对当前提交是否有效"（例如下载脚本比对版本文件）时，在同一文件的 `keep_generated` 下列出它们；之后换 worktree 也原样保留，保留时 agb 输出一行 `agb: kept …` 点名。同一路径不能同时出现在两个列表里。
+
+```yaml
+keep_generated:
+  - Vendor/SDK.xcframework
+```
+
 ## 原理
 
 ```mermaid
@@ -275,7 +282,7 @@ agb 只在本机运行，不发送遥测，自己不发起任何网络连接；�
 <details>
 <summary><b>我的编译需要一个被 git 忽略的生成文件，为什么在槽里会失败？</b></summary>
 
-槽里有 worktree 的文件（含未提交的改动），但没有被 git 忽略的文件。在 `.agents/agent-build/config.yaml` 里列出这些被忽略的输入（见[配置](#配置)）；错误里带着缺失文件的路径时，agb 会告诉你是哪一个。编译在槽里生成的被忽略文件（生成代码、virtualenv）在同一个 worktree 再编时保留，换另一个 worktree 编时清掉，所以不会用上别的 worktree 生成的东西；换 worktree 后的第一次编译会重新生成它们。
+槽里有 worktree 的文件（含未提交的改动），但没有被 git 忽略的文件。在 `.agents/agent-build/config.yaml` 里列出这些被忽略的输入（见[配置](#配置)）；错误里带着缺失文件的路径时，agb 会告诉你是哪一个。编译在槽里生成的被忽略文件（生成代码、virtualenv）在同一个 worktree 再编时保留，换另一个 worktree 编时清掉，所以不会用上别的 worktree 生成的东西；换 worktree 后的第一次编译会重新生成它们，列在 `keep_generated` 里的除外。
 </details>
 
 <details>

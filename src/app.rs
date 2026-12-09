@@ -22,8 +22,9 @@ pub struct Context {
     pub paths: slot::SlotPaths,
     /// What this run hands to its caller, in the worktree.
     pub output: project::Output,
-    /// Git-ignored paths the project declares its build needs (`.agents/agent-build/config.yaml`, precondition P8).
-    pub ignored_inputs: Vec<String>,
+    /// The project file (`.agents/agent-build/config.yaml`): the git-ignored paths its build needs
+    /// (precondition P8) and those its build makes that a switch keeps.
+    pub project: project::Project,
     /// Who this worktree is to the slot's records (`switch::identity`).
     pub me: String,
 }
@@ -103,7 +104,8 @@ fn sync_slot(ctx: &Context) -> io::Result<()> {
     if clear {
         sync::remove(&ctx.paths.synced_for)?;
     }
-    let declared = clear.then_some(ctx.ignored_inputs.as_slice());
+    let not_cleared = ctx.project.not_cleared();
+    let declared = clear.then_some(not_cleared.as_slice());
     let synced = match sync::sync(&ctx.worktree, &ctx.paths.source, declared) {
         Ok(synced) => synced,
         Err(e) => {
@@ -115,7 +117,13 @@ fn sync_slot(ctx: &Context) -> io::Result<()> {
             sync::sync(&ctx.worktree, &ctx.paths.source, declared)?
         }
     };
-    ignored::sync(&ctx.worktree, &ctx.paths.source, &ctx.ignored_inputs, &ctx.paths.ignored_record)?;
+    ignored::sync(&ctx.worktree, &ctx.paths.source, &ctx.project.ignored_inputs, &ctx.paths.ignored_record)?;
+    if let Some(previous) = last.as_deref().filter(|_| clear).and_then(|l| l.lines().next()) {
+        let kept: Vec<String> = ctx.project.keep_generated.iter().filter(|p| ctx.paths.source.join(p).exists()).cloned().collect();
+        if let Some(line) = report::kept_line(&kept, previous) {
+            eprintln!("{line}");
+        }
+    }
     // With no record, an earlier run may have been cut short after it cleared and before this
     // step: what it removed is not there to remove again, so rerun them anyway. A new slot has no
     // `target/` yet, so that costs nothing.
@@ -154,7 +162,7 @@ fn prepare(mut request: SlotBuild) -> Result<(Context, SlotBuild), Outcome> {
     let mut dirs = config::dirs(|k| env::var(k).ok()).ok_or_else(|| usage("HOME is not set"))?;
     dirs.cache = slot::as_xcode_prints(&dirs.cache);
     let config = load_yaml(&dirs.config.join("config.yaml"), config::parse)?.unwrap_or_default();
-    let ignored_inputs = load_yaml(&worktree.join(project::FILE), project::parse)?.unwrap_or_default();
+    let project = load_yaml(&worktree.join(project::FILE), project::parse)?.unwrap_or_default();
     let common = git::common_dir(&worktree).map_err(|e| usage(&e.to_string()))?;
     let slot_name = slot::slot_name(git::origin(&worktree).as_deref(), &common.to_string_lossy());
     let paths = slot::slot_paths(&dirs.cache, &slot_name);
@@ -176,7 +184,7 @@ fn prepare(mut request: SlotBuild) -> Result<(Context, SlotBuild), Outcome> {
         .map_err(|e| usage(&format!("cannot read {}: {e}", worktree.join(".git").display())))?
         .ino();
     let me = switch::identity(&worktree.to_string_lossy(), git_inode);
-    Ok((Context { worktree, prefix, config, slot_name, paths, output, ignored_inputs, me }, request))
+    Ok((Context { worktree, prefix, config, slot_name, paths, output, project, me }, request))
 }
 
 /// Where xcodebuild, running in the slot, finds `value`. A path inside the worktree, however it is
