@@ -100,7 +100,7 @@ G8 代码质量是贯穿的约束，不参与排序。
 | D7 | 技术选型 | Rust，照搬 agent-quay 的工程骨架（core / sys / 二进制三层、clippy deny、just check），零第三方依赖 | 以后扩到 Rust 和 Linux CI；复用你现有的骨架 |
 | D8 | 配置 | 全局只有 `cache_limit` 一项（XDG、YAML 平铺键值），不理解项目 | G7；配置不理解项目概念 |
 | D9 | 被 git 忽略的编译输入（P8） | 项目在提交进仓库的 `.agents/agent-build/config.yaml` 里声明，同步时与被跟踪的文件同样对待；没声明的在编译失败时点名 | 槽的正确性是"在槽里编和在 worktree 里编结果一样"，被忽略的输入是唯一的缺口；只有项目知道哪些被忽略的文件是输入，所以由项目声明（同 Docker 构建上下文、Bazel 声明输入）。比过：全复制被忽略文件（会带进 DerivedData、`node_modules`，又慢又编出过时结果）、在槽里跑生成脚本（D4，越界） |
-| D10 | 产物里指向槽的 rpath | 发布产物时，把 output 副本里指向 `<槽>/DerivedData/Build/Products` 的 rpath 改成指向槽里的短软链 `<槽>/out/<worktree 哈希>`，软链指向这个 worktree 的 `output/Products`，再 ad-hoc 重签名；只在被指向的目录里真有东西时才改（S7） | SwiftPM 给依赖动态包的 target 在 Debug 下加一条写死槽路径的 rpath（`$(BUILT_PRODUCTS_DIR)/PackageFrameworks`），排在 `@executable_path/Frameworks` 前面；不改的话，装到模拟器上的包会加载槽里别的 worktree 刚编的动态库，D3 的承诺不成立（实测：A 的包打印了 B 的版本）。test-without-building 不受影响：Xcode 写进 `.xctestrun` 的 `DYLD_FRAMEWORK_PATH` 含 `__TESTROOT__/<配置>/PackageFrameworks`，dyld 先查它再查 rpath（实测：槽里是 B 的库时，A 的测试仍加载 A 的）。比过：改成 `@loader_path` 相对路径（`simctl install` 只拷 `.app`，旁边的 `PackageFrameworks` 不在，实测加载失败）、直接写 worktree 的绝对路径（头部余量放不下：matrx-ios 主程序只剩 32 字节，实测）、链接时加 `-headerpad_max_install_names`（全部重新链接、改项目设置）、软链放缓存根目录（要另做回收；放槽里随槽删） |
+| D10 | 产物里指向槽的 rpath | 发布产物时，把 output 副本里指向 `<槽>/DerivedData/Build/Products` 的 rpath 改成指向槽里的短软链 `<槽>/out/<worktree 哈希>`，软链指向这个 worktree 的 `output/Products`，再按原来的方式重签（ad-hoc 的用 ad-hoc，证书签的用同一张证书）；只改能在本机运行的产物，只在被指向的目录里真有东西时才改（S7） | SwiftPM 给依赖动态包的 target 在 Debug 下加一条写死槽路径的 rpath（`$(BUILT_PRODUCTS_DIR)/PackageFrameworks`），排在 `@executable_path/Frameworks` 前面；不改的话，装到模拟器上的包、在本机运行的 macOS 产物会加载槽里别的 worktree 刚编的动态库，D3 的承诺不成立（实测：A 的包打印了 B 的版本；设了开发团队的 macOS Debug 产物由 Xcode 用 Apple Development 证书签，同样如此，2026-12-09）。test-without-building 不受影响：Xcode 写进 `.xctestrun` 的 `DYLD_FRAMEWORK_PATH` 含 `__TESTROOT__/<配置>/PackageFrameworks`，dyld 先查它再查 rpath（实测：槽里是 B 的库时，A 的测试仍加载 A 的）。比过：改成 `@loader_path` 相对路径（`simctl install` 只拷 `.app`，旁边的 `PackageFrameworks` 不在，实测加载失败）、直接写 worktree 的绝对路径（头部余量放不下：matrx-ios 主程序只剩 32 字节，实测）、链接时加 `-headerpad_max_install_names`（全部重新链接、改项目设置）、软链放缓存根目录（要另做回收；放槽里随槽删） |
 
 ## 对外接口
 
@@ -287,16 +287,17 @@ agb: failed slot=my-app-1a2b3c4d sync=1.1s build=35.9s cache hit=46 miss=23 erro
 ### S7 产物与槽解耦（D3、D10）
 
 - **问题**：产物克隆到 output 后，里面仍可能有写死槽路径的地方。逐个查过 matrx-ios 的产物（2026-12-07）：Mach-O 里只有 `LC_RPATH` 一种（主程序、extension、xctest 共 28 个），没有用绝对路径直接加载槽里的库，`.bundle` 没有指向槽的回退路径。调试信息和 `#filePath` 字符串也指向槽，但不影响运行时加载哪份代码（见 N15）。
-- **受影响的场景**：把 output 里的 `.app` 装到模拟器（或直接运行可执行文件），dyld 只按 rpath 找。test-without-building 本来就不受影响，见 D10。
+- **受影响的场景**：把 output 里的 `.app` 装到模拟器，或在本机直接运行 macOS 的 App、命令行工具，dyld 只按 rpath 找。test-without-building 本来就不受影响，见 D10。真机包也带这条 rpath，但手机上没有这个 Mac 路径，dyld 跳过它，不受影响。
+- **Xcode 怎么签（2026-12-09 实测，Xcode 27）**：模拟器产物（App、appex、xctest）一律 ad-hoc，设了开发团队、甚至 Manual 指定证书也一样（构建日志写 "Sign to Run Locally"）；设了团队的 macOS Debug 产物（App、命令行工具、xctest）用 Apple Development 证书；真机产物用证书加描述文件。
 - **选择**：在 `publish` 里、rename 到 `Products/` 之前、仍持有槽锁时，处理 staging：
-  1. 扫描 staging 里的 Mach-O（thin 和 fat），只读头部，找出以 `<槽>/DerivedData/Build/Products` 开头的 `LC_RPATH`。
+  1. 扫描 staging 里的 Mach-O（thin 和 fat），只读头部，找出以 `<槽>/DerivedData/Build/Products` 开头的 `LC_RPATH`。每个切片都标明是为真机（iOS、tvOS、watchOS、visionOS，看 `LC_BUILD_VERSION`）编的文件跳过：它不在本机运行；没写平台的切片按会在本机运行算。
   2. 只保留被指向的目录在 staging 里存在且非空的（D2：matrx-ios 全静态链接，`PackageFrameworks` 为空，什么都不改）。没有就到此为止，产物和现在逐字节相同、输出不变。
   3. 建立或校正软链 `<槽>/out/<哈希>` → `<worktree>/.agents/agent-build/output/Products`。哈希同槽名的算法，同一个 worktree 每次一样，已装的包下次编译后仍有效。
-  4. 逐个文件 `install_name_tool -rpath 旧 新`，再 `codesign --force --sign - --preserve-metadata=entitlements,identifier,flags`；然后从深到浅重签包含它的 `.app`、`.appex`、`.xctest`、`.framework`，因为外层包的签名记录了里面文件的哈希。只处理 ad-hoc 签名的文件（模拟器 Debug 包），其余不动。
+  4. 按最外层的包（不在包里的按文件）分组处理。逐个文件 `install_name_tool -rpath 旧 新`，再 `codesign --force --sign <身份> --timestamp=none --preserve-metadata=entitlements,identifier,flags`；然后从深到浅重签包含它的 `.app`、`.appex`、`.xctest`、`.framework`，因为外层包的签名记录了里面文件的哈希。身份按原签名定：ad-hoc 用 `-`；证书签的用签它的那张证书的 SHA-1（`codesign --extract-certificates` 取出第一张再算），不按名字找，因为同名证书可以有几张（续期、不同团队）；没签名的文件不动。用同一张证书签，团队、entitlements 不变，描述文件是包里的普通文件、也不动，且这张证书一定在描述文件允许的列表里。`--timestamp=none` 和 Xcode 签 Debug 一样，不联网。证书刚被 Xcode 用过，重签不会多出钥匙串弹窗。
 - **为什么一定放得下**：Mach-O 头部在链接时定长，`install_name_tool` 只能用加载命令后面的空隙。新前缀是 `<槽>/out/<8 位>`，旧前缀是 `<槽>/DerivedData/Build/Products`，同一个槽根，新的总是更短，不需要空隙。
-- **出错**：任何一步失败都作为复制产物失败处理：丢掉 staging，输出 `agb: cannot copy the products …: <原因>`，不给 `products=`。来源只有环境故障（磁盘满、权限、软链位置被普通文件占着）。
-- **代价**：被改写的文件不再和槽共享 APFS 克隆，每次触发时多占这些文件的大小（matrx-ios 若改成动态链接，上限约 1.1G）；每个被改写的文件多起两次进程。
-- **不处理**：真机和 Release（非 ad-hoc 签名，不在本期）；cargo 产物（静态库和可执行文件，不经 rpath 加载槽里的东西）。
+- **出错**：证书重签不了（证书不在钥匙串里、过期，或钥匙串锁着，例如 SSH 会话里 Xcode 这次没重签、agb 要签时），这一组从槽里重新克隆回原样，仍指向槽，输出一行 `agb: <路径> still loads libraries from the slot, where another worktree's build can replace them: <原因>`，照常给 `products=`：产物和改动前的 agb 交出的一样，不会更差，编译本身也没失败。其余任何一步失败（`install_name_tool`、ad-hoc 重签、建软链）都作为复制产物失败处理：丢掉 staging，输出 `agb: cannot copy the products …: <原因>`，不给 `products=`，这些只有环境故障（磁盘满、权限、软链位置被普通文件占着）才会失败。
+- **代价**：被改写的文件不再和槽共享 APFS 克隆，每次触发时多占这些文件的大小（matrx-ios 若改成动态链接，上限约 1.1G）；每个被改写的文件多起两次进程，证书签的再多一次取证书（实测一次证书重签 0.075 秒）。
+- **不处理**：真机产物（见上）；Release（Xcode 不加这条 rpath，实测）；cargo 产物（静态库和可执行文件，不经 rpath 加载槽里的东西）。
 
 ## Cargo（agb cargo）
 

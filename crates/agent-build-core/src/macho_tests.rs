@@ -124,12 +124,59 @@ fn only_paths_in_the_slot_products_are_relinked() {
     assert_eq!(relinked("/usr/lib/swift", SLOT, LINK), None);
 }
 
+/// `LC_BUILD_VERSION` for `platform`, with no tools listed.
+fn build_version(platform: u32) -> Vec<u8> {
+    let mut p = platform.to_le_bytes().to_vec();
+    p.extend([0u8; 12]); // minos, sdk, ntools
+    command(LC_BUILD_VERSION, &p)
+}
+
 // A29.1
 #[test]
-fn only_ad_hoc_signatures_are_signed_again() {
+fn reads_the_platform_and_skips_only_files_built_for_a_device() {
+    let file = |p| thin(&[command(0x19, &[0; 64]), build_version(p), rpath("/a")]);
+    assert_eq!(thin_platform(&file(7)), Some(7));
+    assert_eq!(thin_platform(&thin(&[rpath("/a")])), None, "no LC_BUILD_VERSION");
+    let mut cut = file(2);
+    cut[20..24].copy_from_slice(&64u32.to_le_bytes()); // the commands end before it
+    assert_eq!(thin_platform(&cut), None);
+    // macOS, Mac Catalyst, the simulators: run here; iOS, tvOS, watchOS, visionOS: devices
+    for p in [1, 6, 7, 8, 9, 12] {
+        assert!(!device_only(&[Some(p)]), "platform {p}");
+    }
+    for p in [2, 3, 4, 11] {
+        assert!(device_only(&[Some(p)]), "platform {p}");
+    }
+    assert!(device_only(&[Some(2), Some(2)]));
+    assert!(!device_only(&[Some(2), Some(7)]), "a slice runs here");
+    assert!(!device_only(&[Some(2), None]), "a slice that does not say may run here");
+    assert!(!device_only(&[]), "not a Mach-O file, or no slice read");
+}
+
+fn thin_platform(file: &[u8]) -> Option<u32> {
+    match head(file) {
+        Head::Thin { commands_end } => platform(&file[..commands_end.min(file.len())]),
+        other => panic!("not thin: {other:?}"),
+    }
+}
+
+// A29.1
+#[test]
+fn tells_ad_hoc_certificate_and_unsigned_apart() {
     let adhoc = "Executable=/x/App.app/App\nIdentifier=dev.sample\nCodeDirectory v=20400 size=1 flags=0x20002(adhoc,linker-signed)\nSignature=adhoc\nTeamIdentifier=not set\n";
-    let real = "Executable=/x/App.app/App\nAuthority=Apple Development: Me (ABCDE12345)\nTeamIdentifier=ABCDE12345\n";
-    assert!(ad_hoc(adhoc));
-    assert!(!ad_hoc(real));
-    assert!(!ad_hoc("/x/App: code object is not signed at all\n"));
+    let real = "Executable=/x/App.app/App\nAuthority=Apple Development: Me (ABCDE12345)\nAuthority=Apple Worldwide Developer Relations Certification Authority\nAuthority=Apple Root CA\nTeamIdentifier=ABCDE12345\n";
+    assert_eq!(signature(adhoc), Signature::AdHoc);
+    assert_eq!(signature(real), Signature::Identity("Apple Development: Me (ABCDE12345)".to_string()));
+    assert_eq!(signature("Executable=/x/App\nTeamIdentifier=ABCDE12345\n"), Signature::Identity(String::new()));
+    assert_eq!(signature("/x/App: code object is not signed at all\n"), Signature::Unsigned);
+}
+
+// A29.1
+#[test]
+fn names_a_certificate_by_its_sha1() {
+    // FIPS 180-4 examples, and one longer than a block
+    assert_eq!(fingerprint(b""), "DA39A3EE5E6B4B0D3255BFEF95601890AFD80709");
+    assert_eq!(fingerprint(b"abc"), "A9993E364706816ABA3E25717850C26C9CD0D89D");
+    assert_eq!(fingerprint(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), "84983E441C3BD26EBAAE4AA1F95129E5E54670F1");
+    assert_eq!(fingerprint(&[b'a'; 1000]), "291E9A6C66994949B57BA5E650361E98FC36B1BA");
 }
