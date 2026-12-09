@@ -49,6 +49,10 @@ impl World {
 
     pub fn command(&self, cwd: &Path, env: &[(&str, String)]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_agb"));
+        // The outer `cargo test` (or `agb cargo test`, which sets it to the slot's target) may set
+        // a target directory; a command agb runs as is inherits it, so the test repository's
+        // `cargo clean` would empty the directory holding the agb binary every other test runs.
+        c.env_remove("CARGO_TARGET_DIR").env_remove("CARGO_BUILD_TARGET_DIR");
         c.current_dir(cwd)
             .env("HOME", self.root.join("home"))
             .env("XDG_CACHE_HOME", self.root.join("xdg-cache"))
