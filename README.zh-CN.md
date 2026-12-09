@@ -241,7 +241,7 @@ flowchart LR
     B --> O["worktree 的 .agents/agent-build/output/<br/>产物 · result bundle · 日志"]
 ```
 
-- 每个项目一个固定路径的编译槽：一份 git clone，加一个常驻的 DerivedData（或 Cargo 的 `target/`）。路径不变，增量编译就能从一个 worktree 延续到下一个。
+- 每个项目一个固定路径的编译槽：一份 git clone，加上常驻的 DerivedData（像 Xcode 自己一样，每个 workspace、工程或包一份；Cargo 是 `target/`）。路径不变，增量编译就能从一个 worktree 延续到下一个；先编 App、再单独编它的某个包，也不会互相作废。
 - 槽里的编译缓存提供编过一次的东西，比如以前编过的分支。
 - 槽和缓存放在 `$XDG_CACHE_HOME/agent-build/`（默认 `~/.cache/agent-build/`），随时可以删，下一次编译只是重新变冷。
 - [docs/design.md](docs/design.md) 讲目标、范围，以及每个机制为什么这样设计。

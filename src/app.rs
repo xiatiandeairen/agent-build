@@ -5,7 +5,7 @@ use crate::{build, cargo};
 use agent_build_core::config::{self, Config};
 use agent_build_core::report::{self, Outcome};
 use agent_build_core::route::{self, Request, SlotBuild, Tool};
-use agent_build_core::{args, cargo as cargo_args, project, slot, switch};
+use agent_build_core::{args, cargo as cargo_args, container, project, slot, switch};
 use agent_build_sys::lock::{LockError, SlotLock};
 use agent_build_sys::{git, ignored, run as process, signals, sync};
 use std::os::unix::fs::MetadataExt;
@@ -165,7 +165,7 @@ fn prepare(mut request: SlotBuild) -> Result<(Context, SlotBuild), Outcome> {
     let project = load_yaml(&worktree.join(project::FILE), project::parse)?.unwrap_or_default();
     let common = git::common_dir(&worktree).map_err(|e| usage(&e.to_string()))?;
     let slot_name = slot::slot_name(git::origin(&worktree).as_deref(), &common.to_string_lossy());
-    let paths = slot::slot_paths(&dirs.cache, &slot_name);
+    let mut paths = slot::slot_paths(&dirs.cache, &slot_name);
     let output = project::output(&worktree);
     let to_slot = |p: &str| in_slot(p, &cwd, &worktree, &output.dir, &paths.source);
     let moved = match &mut request {
@@ -175,6 +175,9 @@ fn prepare(mut request: SlotBuild) -> Result<(Context, SlotBuild), Outcome> {
         }
         SlotBuild::Cargo(inv) => cargo_args::relocate(&mut inv.args, to_slot),
     };
+    if let SlotBuild::Xcodebuild(inv) = &request {
+        paths = paths.clone().for_container(&container::key(&inv.args, &prefix, &paths.source.to_string_lossy()));
+    }
     for (flag, from, to) in moved {
         if Path::new(&to).starts_with(&paths.source) {
             eprintln!("{}", report::relocated_line(&flag, &from, &to));

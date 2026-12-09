@@ -161,8 +161,8 @@ fn package_tests_in_the_package_directory_name_failures_and_leave_the_app_build_
 
     let warm = app();
     assert_eq!(warm.code(), 0, "{}", warm.all());
-    // Switching containers re-runs some tasks; they must come from the compilation cache, not recompile.
-    assert!(warm.stderr().contains(" miss=0 "), "testing the package made the app build recompile: {}", warm.all());
+    // The package has a DerivedData of its own (D11), so testing it leaves the app's untouched.
+    assert!(warm.stderr().contains(" cache hit=0 miss=0 "), "testing the package made the app build redo tasks: {}", warm.all());
 }
 
 fn by_scheme(w: &World, dir: &Path) -> Run {

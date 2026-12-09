@@ -20,8 +20,8 @@ use std::time::Instant;
 /// Lines of raw output shown when a failed build left no result bundle to read.
 const TAIL: usize = 30;
 
-/// Refuses `test-without-building` by scheme unless the slot's test products are this worktree's
-/// (`SlotPaths::products_for`): xcodebuild would take whatever tests the slot's DerivedData holds.
+/// Refuses `test-without-building` by scheme unless the container's test products in the slot are
+/// this worktree's (`SlotPaths::products_for`): xcodebuild would take whatever tests that DerivedData holds.
 /// Runs under the slot lock, before the sync.
 pub fn refuse(ctx: &Context, request: &SlotBuild) -> Option<Outcome> {
     let SlotBuild::Xcodebuild(inv) = request else { return None };
@@ -102,7 +102,8 @@ pub fn run(ctx: &Context, inv: &args::Invocation, lock: &SlotLock, sync_secs: f6
     };
     let ok = outcome == Outcome::Built(0);
     if ok && inv.builds_tests {
-        if let Err(e) = fs::write(&ctx.paths.products_for, &ctx.me) {
+        let record = &ctx.paths.products_for;
+        if let Err(e) = record.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(record, &ctx.me)) {
             eprintln!("agb: cannot record whose test products the slot holds: {e}");
         }
     }

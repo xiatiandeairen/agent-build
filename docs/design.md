@@ -100,7 +100,8 @@ G8 代码质量是贯穿的约束，不参与排序。
 | D7 | 技术选型 | Rust，照搬 agent-quay 的工程骨架（core / sys / 二进制三层、clippy deny、just check），零第三方依赖 | 以后扩到 Rust 和 Linux CI；复用你现有的骨架 |
 | D8 | 配置 | 全局只有 `cache_limit` 一项（XDG、YAML 平铺键值），不理解项目 | G7；配置不理解项目概念 |
 | D9 | 被 git 忽略的编译输入（P8） | 项目在提交进仓库的 `.agents/agent-build/config.yaml` 里声明，同步时与被跟踪的文件同样对待；没声明的在编译失败时点名。编译在槽里生成、可以跨 worktree 留用的，列在同一文件的 `keep_generated`（S2） | 槽的正确性是"在槽里编和在 worktree 里编结果一样"，被忽略的输入是唯一的缺口；只有项目知道哪些被忽略的文件是输入，所以由项目声明（同 Docker 构建上下文、Bazel 声明输入）。比过：全复制被忽略文件（会带进 DerivedData、`node_modules`，又慢又编出过时结果）、在槽里跑生成脚本（D4，越界） |
-| D10 | 产物里指向槽的 rpath | 发布产物时，把 output 副本里指向 `<槽>/DerivedData/Build/Products` 的 rpath 改成指向槽里的短软链 `<槽>/out/<worktree 哈希>`，软链指向这个 worktree 的 `output/Products`，再按原来的方式重签（ad-hoc 的用 ad-hoc，证书签的用同一张证书）；只改能在本机运行的产物，只在被指向的目录里真有东西时才改（S7） | SwiftPM 给依赖动态包的 target 在 Debug 下加一条写死槽路径的 rpath（`$(BUILT_PRODUCTS_DIR)/PackageFrameworks`），排在 `@executable_path/Frameworks` 前面；不改的话，装到模拟器上的包、在本机运行的 macOS 产物会加载槽里别的 worktree 刚编的动态库，D3 的承诺不成立（实测：A 的包打印了 B 的版本；设了开发团队的 macOS Debug 产物由 Xcode 用 Apple Development 证书签，同样如此，2026-12-09）。test-without-building 不受影响：Xcode 写进 `.xctestrun` 的 `DYLD_FRAMEWORK_PATH` 含 `__TESTROOT__/<配置>/PackageFrameworks`，dyld 先查它再查 rpath（实测：槽里是 B 的库时，A 的测试仍加载 A 的）。比过：改成 `@loader_path` 相对路径（`simctl install` 只拷 `.app`，旁边的 `PackageFrameworks` 不在，实测加载失败）、直接写 worktree 的绝对路径（头部余量放不下：matrx-ios 主程序只剩 32 字节，实测）、链接时加 `-headerpad_max_install_names`（全部重新链接、改项目设置）、软链放缓存根目录（要另做回收；放槽里随槽删） |
+| D10 | 产物里指向槽的 rpath | 发布产物时，把 output 副本里指向 `<槽>/DerivedData/<容器>/Build/Products` 的 rpath 改成指向槽里的短软链 `<槽>/out/<worktree 哈希>`，软链指向这个 worktree 的 `output/Products`，再按原来的方式重签（ad-hoc 的用 ad-hoc，证书签的用同一张证书）；只改能在本机运行的产物，只在被指向的目录里真有东西时才改（S7） | SwiftPM 给依赖动态包的 target 在 Debug 下加一条写死槽路径的 rpath（`$(BUILT_PRODUCTS_DIR)/PackageFrameworks`），排在 `@executable_path/Frameworks` 前面；不改的话，装到模拟器上的包、在本机运行的 macOS 产物会加载槽里别的 worktree 刚编的动态库，D3 的承诺不成立（实测：A 的包打印了 B 的版本；设了开发团队的 macOS Debug 产物由 Xcode 用 Apple Development 证书签，同样如此，2026-12-09）。test-without-building 不受影响：Xcode 写进 `.xctestrun` 的 `DYLD_FRAMEWORK_PATH` 含 `__TESTROOT__/<配置>/PackageFrameworks`，dyld 先查它再查 rpath（实测：槽里是 B 的库时，A 的测试仍加载 A 的）。比过：改成 `@loader_path` 相对路径（`simctl install` 只拷 `.app`，旁边的 `PackageFrameworks` 不在，实测加载失败）、直接写 worktree 的绝对路径（头部余量放不下：matrx-ios 主程序只剩 32 字节，实测）、链接时加 `-headerpad_max_install_names`（全部重新链接、改项目设置）、软链放缓存根目录（要另做回收；放槽里随槽删） |
+| D11 | 槽里的 DerivedData 按容器分 | 每个容器在槽的 `DerivedData/` 下有自己的一份，名为 `<容器名>-<路径哈希 8 位>`；容器 = `-workspace`/`-project` 的仓内路径，都没有时是调用目录（xcodebuild 用那里唯一的容器）。哪个容器的测试产物是谁编的（`products_for`）也按容器记；编译缓存仍是整个槽一份 | Xcode 按每个输出路径记下产出它的命令，命令不同就重做。同一批 target 从 workspace 编和从单独打开的包编，命令行不同：包作根时编译在 Xcode 合成的 `.swiftpm/xcode` 里执行（工作目录不同，没有设置能对齐），自动生成的包 scheme 测试时还开覆盖率。共用一个 DerivedData 时两边互相作废：matrx-ios 交替编 R100 与 Modules-Package，每次换边约 70 个 Swift 模块、约 450 个 C 文件、约 100 次链接重做（全部命中编译缓存），多 45～50 秒；分开后换回 R100 只剩它自己的 2 个任务，换回包 1 个（2026-12-09 实测）。与 Xcode 默认按 workspace 分 DerivedData 一致。代价：多容器的项目多占一份 DerivedData（matrx-ios 约 6.5G，其中 SourcePackages 2.2G 重复），每个容器在槽里第一次编接近冷编：编译命令里带着 DerivedData 的路径，换一份 DerivedData 编译缓存的键就变了（matrx-ios 换到新布局后第一次编 R100：hit 998、miss 1220，214 秒），已有的槽升级后每个容器付一次；键取错只会多一次冷编，每份 DerivedData 只被一个容器写，不会拿错产物。比过：共用一个（换边每次重做）；对齐两边设置（工作目录对齐不了；关覆盖率只消掉 C 那部分，还改了测试的覆盖率输出）；共用 SourcePackages（要注入 `-clonedSourcePackagesDirPath`，越过只注入缓存设置的边界，省 2.2G，暂不做） |
 
 ## 对外接口
 
@@ -171,7 +172,8 @@ $XDG_CACHE_HOME/agent-build/               全部可删，删了只会变慢
         ├── synced_for                     上次同步完成时是为谁同步的（worktree 路径和它 `.git` 的 inode）；不同就清被忽略文件（S2）；同步进行中不存在
         ├── out/<worktree 路径哈希前 8 位>    软链，指向那个 worktree 的 output/Products；产物里指向槽的 rpath 改指这里（D10、S7）；worktree 删掉后悬空，无害，随槽删
         ├── source/                        git 克隆：槽里的代码；建到一半中断的下次运行开头删掉重建，同步不了的删掉重建一次
-        ├── DerivedData/                   xcodebuild 靠它增量编译，含 SourcePackages；由 Xcode 自己管理；用 xcodebuild 编过才有
+        ├── DerivedData/<容器名>-<哈希>/     每个容器一份（D11），xcodebuild 靠它增量编译，含 SourcePackages；由 Xcode 自己管理；用 xcodebuild 编过这个容器才有
+        ├── products_for/<容器目录名>        这个容器的 DerivedData 里的测试产物是哪个 worktree 编的（A14.1）；别的 worktree 编这个容器前删掉
         ├── CompilationCache/              这个项目的编译缓存；编完超过 cache_limit 就整个删掉；用 xcodebuild 编过才有
         └── target/                        cargo 的 target 目录，靠它增量编译；不设上限（同 DerivedData）；用 cargo 编过才有
 <worktree>/.agents/                        各种 agent 工具共用（如 Codex 的 skills/）；agb 只读写其中的 agent-build/
@@ -200,7 +202,7 @@ build 和 test 走同一条流程，共 6 步；每步对应下面一个机制�
 2. **定位**：worktree 根目录、当前提交、未提交改动列表、仓库标识。
 3. **认领槽**（S1）：用本项目的槽（没有就创建）并加锁；槽正被占用就等它释放，并输出在等哪个 worktree 的编译。
 4. **同步**（S2）：把槽里的代码变成和 worktree 一样，只重写内容不同的文件。失败退出码 125。
-5. **编译**（S3、S4）：运行 xcodebuild，加上槽的 DerivedData 和缓存设置；输出实时转发。
+5. **编译**（S3、S4）：运行 xcodebuild，加上槽里这次容器的 DerivedData（D11）和缓存设置；输出实时转发。
 6. **收尾**（S5）：核对 P4、P5，写汇总，释放锁，返回 xcodebuild 的退出码。
 
 中途收到 Ctrl-C 或终止信号：停掉 xcodebuild，释放锁。
@@ -293,11 +295,11 @@ agb: failed slot=my-app-1a2b3c4d sync=1.1s build=35.9s cache hit=46 miss=23 erro
 - **受影响的场景**：把 output 里的 `.app` 装到模拟器，或在本机直接运行 macOS 的 App、命令行工具，dyld 只按 rpath 找。test-without-building 本来就不受影响，见 D10。真机包也带这条 rpath，但手机上没有这个 Mac 路径，dyld 跳过它，不受影响。
 - **Xcode 怎么签（2026-12-09 实测，Xcode 27）**：模拟器产物（App、appex、xctest）一律 ad-hoc，设了开发团队、甚至 Manual 指定证书也一样（构建日志写 "Sign to Run Locally"）；设了团队的 macOS Debug 产物（App、命令行工具、xctest）用 Apple Development 证书；真机产物用证书加描述文件。
 - **选择**：在 `publish` 里、rename 到 `Products/` 之前、仍持有槽锁时，处理 staging：
-  1. 扫描 staging 里的 Mach-O（thin 和 fat），只读头部，找出以 `<槽>/DerivedData/Build/Products` 开头的 `LC_RPATH`。每个切片都标明是为真机（iOS、tvOS、watchOS、visionOS，看 `LC_BUILD_VERSION`）编的文件跳过：它不在本机运行；没写平台的切片按会在本机运行算。
+  1. 扫描 staging 里的 Mach-O（thin 和 fat），只读头部，找出以 `<槽>/DerivedData/<容器>/Build/Products` 开头的 `LC_RPATH`。每个切片都标明是为真机（iOS、tvOS、watchOS、visionOS，看 `LC_BUILD_VERSION`）编的文件跳过：它不在本机运行；没写平台的切片按会在本机运行算。
   2. 只保留被指向的目录在 staging 里存在且非空的（D2：matrx-ios 全静态链接，`PackageFrameworks` 为空，什么都不改）。没有就到此为止，产物和现在逐字节相同、输出不变。
   3. 建立或校正软链 `<槽>/out/<哈希>` → `<worktree>/.agents/agent-build/output/Products`。哈希同槽名的算法，同一个 worktree 每次一样，已装的包下次编译后仍有效。
   4. 按最外层的包（不在包里的按文件）分组处理。逐个文件 `install_name_tool -rpath 旧 新`，再 `codesign --force --sign <身份> --timestamp=none --preserve-metadata=entitlements,identifier,flags`；然后从深到浅重签包含它的 `.app`、`.appex`、`.xctest`、`.framework`，因为外层包的签名记录了里面文件的哈希。身份按原签名定：ad-hoc 用 `-`；证书签的用签它的那张证书的 SHA-1（`codesign --extract-certificates` 取出第一张再算），不按名字找，因为同名证书可以有几张（续期、不同团队）；没签名的文件不动。用同一张证书签，团队、entitlements 不变，描述文件是包里的普通文件、也不动，且这张证书一定在描述文件允许的列表里。`--timestamp=none` 和 Xcode 签 Debug 一样，不联网。证书刚被 Xcode 用过，重签不会多出钥匙串弹窗。
-- **为什么一定放得下**：Mach-O 头部在链接时定长，`install_name_tool` 只能用加载命令后面的空隙。新前缀是 `<槽>/out/<8 位>`，旧前缀是 `<槽>/DerivedData/Build/Products`，同一个槽根，新的总是更短，不需要空隙。
+- **为什么一定放得下**：Mach-O 头部在链接时定长，`install_name_tool` 只能用加载命令后面的空隙。新前缀是 `<槽>/out/<8 位>`，旧前缀是 `<槽>/DerivedData/<容器>/Build/Products`，同一个槽根，新的总是更短，不需要空隙。
 - **出错**：证书重签不了（证书不在钥匙串里、过期，或钥匙串锁着，例如 SSH 会话里 Xcode 这次没重签、agb 要签时），这一组从槽里重新克隆回原样，仍指向槽，输出一行 `agb: <路径> still loads libraries from the slot, where another worktree's build can replace them: <原因>`，照常给 `products=`：产物和改动前的 agb 交出的一样，不会更差，编译本身也没失败。其余任何一步失败（`install_name_tool`、ad-hoc 重签、建软链）都作为复制产物失败处理：丢掉 staging，输出 `agb: cannot copy the products …: <原因>`，不给 `products=`，这些只有环境故障（磁盘满、权限、软链位置被普通文件占着）才会失败。
 - **代价**：被改写的文件不再和槽共享 APFS 克隆，每次触发时多占这些文件的大小（matrx-ios 若改成动态链接，上限约 1.1G）；每个被改写的文件多起两次进程，证书签的再多一次取证书（实测一次证书重签 0.075 秒）。
 - **不处理**：真机产物（见上）；Release（Xcode 不加这条 rpath，实测）；cargo 产物（静态库和可执行文件，不经 rpath 加载槽里的东西）。
