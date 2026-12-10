@@ -141,17 +141,23 @@ fn relative_path(p: &str) -> Result<String, String> {
 }
 
 /// Paths under `slot_src` that a build's output mentions, relative to it, each once, in order.
-/// A path ends at a quote, a `:` (as in `file:line:col`), a `)` or the end of the line.
-pub fn mentioned_paths<'a>(lines: impl Iterator<Item = &'a str>, slot_src: &str) -> Vec<String> {
+/// A mention runs to a quote (`'`, `"` or rustc's backquote), a `:` (as in `file:line:col`), a `)` or
+/// the end of the line. Text alone cannot tell where the path stops inside that run: a path may hold
+/// spaces (`Gen Dir/x.h`) and free text may follow it after one (`<path> is missing: run …`). So the
+/// path is the longest part ending at a space or at the run's end for which `exists` holds (the
+/// caller asks the worktree); a mention where none holds names nothing.
+pub fn mentioned_paths<'a>(lines: impl Iterator<Item = &'a str>, slot_src: &str, exists: impl Fn(&str) -> bool) -> Vec<String> {
     let prefix = format!("{}/", slot_src.trim_end_matches('/'));
     let mut out: Vec<String> = Vec::new();
     for line in lines {
         let mut rest = line;
         while let Some(at) = rest.find(&prefix) {
             let tail = &rest[at + prefix.len()..];
-            let end = tail.find(['\'', '"', ':', ')']).unwrap_or(tail.len());
-            let path = tail[..end].trim_end_matches(['.', ' ']);
-            if !path.is_empty() && !out.iter().any(|p| p == path) {
+            let end = tail.find(['\'', '"', '`', ':', ')']).unwrap_or(tail.len());
+            let run = &tail[..end];
+            let ends: Vec<usize> = run.char_indices().filter(|(_, c)| c.is_whitespace()).map(|(i, _)| i).chain([run.len()]).collect();
+            let path = ends.iter().rev().map(|&i| run[..i].trim_end_matches(['.', ',', ';', ' '])).find(|p| !p.is_empty() && exists(p));
+            if let Some(path) = path.filter(|p| !out.iter().any(|o| o == p)) {
                 out.push(path.to_string());
             }
             rest = &tail[end..];
@@ -223,6 +229,16 @@ mod tests {
             "/s/srcother/App/B.swift:1:1: error: a different directory",
             "no paths here",
         ];
-        assert_eq!(mentioned_paths(lines.into_iter(), "/s/src"), ["App/Generated.swift", "App/A.swift", "Gen Dir/x.h"]);
+        // `Gen` exists too: the longest existing part wins.
+        let exists = |p: &str| ["App/Generated.swift", "App/A.swift", "Gen Dir/x.h", "Gen", "bsabs/assets/data.bin"].contains(&p);
+        assert_eq!(mentioned_paths(lines.into_iter(), "/s/src", exists), ["App/Generated.swift", "App/A.swift", "Gen Dir/x.h"]);
+        // Free text right after the path, as build scripts and Run Script phases write it; rustc's backquotes.
+        let free = [
+            "  /s/src/bsabs/assets/data.bin is missing: run ./gen.sh first",
+            "error: /s/src/Gen Dir/x.h missing; run make-gen.sh first",
+            "/s/src/nowhere at all",
+            "error: couldn't read `/s/src/bsabs/assets/data.bin`: No such file or directory",
+        ];
+        assert_eq!(mentioned_paths(free.into_iter(), "/s/src", exists), ["bsabs/assets/data.bin", "Gen Dir/x.h"]);
     }
 }
