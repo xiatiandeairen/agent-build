@@ -200,6 +200,18 @@ fn missing_inputs_are_named_wherever_they_sit_and_as_they_would_be_declared() ->
     assert!(!r.stderr().contains(P8), "{}", r.all());
     assert!(w.slot_src().join("External/SDK/Core.xcframework/ios-arm64/Headers/Core.h").exists());
     assert!(w.slot_src().join("App/G.swift").exists(), "the link resolves in the slot");
+
+    // Many missing at once: every one is named in the first round, so declaring once is enough.
+    let all: Vec<String> = (1..=12).map(|i| format!("External/SDK/F{i}.xcframework")).collect();
+    all.iter().for_each(|f| write(&a.join(f).join("ios-arm64/Headers/F.h"), "int f(void);\n"));
+    let headers: Vec<String> = all.iter().map(|f| format!("{f}/ios-arm64/Headers/F.h")).collect();
+    let r = w.build(&a, &fail(&headers.join("\n")));
+    assert_eq!(named(&r.stderr()), all, "{}", r.all());
+    let declared: String = all.iter().map(|f| format!("  - {f}\n")).collect();
+    write(&a.join(".agents/agent-build/config.yaml"), &format!("ignored_inputs:\n  - External/SDK/Core.xcframework\n  - gen\n{declared}"));
+    let r = w.build(&a, &fail(&headers.join("\n")));
+    assert!(!r.stderr().contains(P8), "{}", r.all());
+    assert!(headers.iter().all(|h| w.slot_src().join(h).exists()));
     Ok(())
 }
 

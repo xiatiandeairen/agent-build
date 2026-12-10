@@ -75,10 +75,6 @@ pub fn missing_in_slot(worktree: &Path, slot: &Path, mentioned: &[String]) -> Ve
                 out.push(top);
             }
         }
-        if out.len() >= 5 {
-            out.truncate(5);
-            break;
-        }
     }
     out
 }

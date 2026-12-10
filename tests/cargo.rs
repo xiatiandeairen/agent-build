@@ -315,6 +315,16 @@ fn linking_ignored(w: &World) -> PathBuf {
     app
 }
 
+const P8: &str = "agb: the build needs files that are in the worktree but not in the slot";
+
+/// The paths the P8 message lists to append under `ignored_inputs`, sorted.
+fn named(stderr: &str) -> Vec<String> {
+    let Some(at) = stderr.find(P8) else { return Vec::new() };
+    let mut v: Vec<String> = stderr[at..].lines().skip(2).map_while(|l| l.strip_prefix("  - ")).map(str::to_string).collect();
+    v.sort();
+    v
+}
+
 // A11.5
 #[test]
 fn a_library_directory_only_the_linkers_note_names_is_named() {
@@ -329,4 +339,43 @@ fn a_library_directory_only_the_linkers_note_names_is_named() {
     write(&a.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - gen\n");
     let r = agb(&w, &a, &["run", "-q"], &[]);
     assert_eq!((r.code(), r.stdout().trim()), (0, "7"), "{}", r.all());
+}
+
+// A11.6
+#[test]
+fn files_rustc_could_not_read_are_named_all_at_once() {
+    let w = World::new("cargo-ignored");
+    // The workspace in a subdirectory: rustc quotes paths relative to it, not to the repository.
+    let repo = w.path("repo");
+    let r = repo.join("rust");
+    fs::create_dir_all(&repo).expect("mkdir");
+    assert!(Command::new("cp").arg("-R").arg(fixture("CargoSample")).arg(&r).status().expect("cp").success());
+    write(&repo.join(".gitignore"), "target/\nrust/core/data*/\nrust/core/abs/\n");
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-qm", "sample"]);
+    let lib = fs::read_to_string(r.join("core/src/lib.rs")).expect("read lib");
+
+    // A plain compile error quoting a name names nothing.
+    write(&r.join("core/src/lib.rs"), &format!("{lib}pub fn f() -> u8 {{ foo }}\n"));
+    let plain = agb(&w, &r, &["build"], &[]);
+    assert_eq!(plain.code(), 101, "{}", plain.all());
+    assert!(plain.stderr().contains("cannot find value `foo`") && !plain.stderr().contains(P8), "{}", plain.all());
+
+    // Seven ignored files read relative to a member's source and one read by absolute path.
+    let mut dirs: Vec<String> = (1..=7).map(|i| format!("rust/core/data{i}")).collect();
+    let mut reads: Vec<String> = (1..=7).map(|i| format!("include_str!(\"../data{i}/gen.txt\")")).collect();
+    reads.push("include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/abs/gen.txt\"))".into());
+    dirs.push("rust/core/abs".into());
+    dirs.iter().for_each(|d| write(&repo.join(d).join("gen.txt"), "x"));
+    write(&r.join("core/src/lib.rs"), &format!("{lib}pub const DATA: [&str; 8] = [{}];\n", reads.join(", ")));
+    let first = agb(&w, &r, &["build"], &[]);
+    assert_eq!(first.code(), 101, "{}", first.all());
+    dirs.sort();
+    assert_eq!(named(&first.stderr()), dirs, "{}", first.all());
+
+    let declared: String = dirs.iter().map(|d| format!("  - {d}\n")).collect();
+    write(&repo.join(".agents/agent-build/config.yaml"), &format!("ignored_inputs:\n{declared}"));
+    let second = agb(&w, &r, &["build"], &[]);
+    assert_eq!(second.code(), 0, "declared once, it builds: {}", second.all());
 }
