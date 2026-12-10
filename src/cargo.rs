@@ -3,17 +3,17 @@
 //! messages: errors, failed tests, what was rebuilt, preconditions, products. `run` and `bench`
 //! show their program's output as is.
 use crate::app::{self, Context};
-use crate::build::text;
+use crate::build::{missing_in_slot, text};
 use agent_build_core::args::Action;
 use agent_build_core::cargo::{self as args, Invocation, Kind};
 use agent_build_core::cargo_out::{self as msg, Diagnostic, Message, Stats, Unit};
 use agent_build_core::report::{self, Outcome};
 use agent_build_core::route::Tool;
 use agent_build_core::xcresult::Severity;
-use agent_build_core::{output, project, slot};
+use agent_build_core::{output, slot};
 use agent_build_sys::lock::SlotLock;
 use agent_build_sys::run::{self, Ended, Stream};
-use agent_build_sys::{deliver, ignored, sync};
+use agent_build_sys::{deliver, sync};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -140,7 +140,7 @@ fn finish(ctx: &Context, inv: &Invocation, heard: &Heard, root: &Path, ok: bool,
     let said = |d: &Diagnostic| format!("{} {}", d.location.as_deref().unwrap_or_default(), d.rendered.as_deref().unwrap_or(&d.message));
     let warnings = heard.diagnostics.iter().filter(|d| !d.error);
     let texts: Vec<String> = errors.iter().map(|e| said(e)).chain(explanation.iter().cloned()).chain(warnings.map(said)).collect();
-    let missing = if ok { Vec::new() } else { missing_ignored(ctx, &texts) };
+    let missing = if ok { Vec::new() } else { missing_in_slot(ctx, &texts) };
     let lines = [
         msg::rebuilt_line(&stats),
         report::p5_line(&sync::rewritten_by_build(&ctx.worktree, &ctx.paths.source).unwrap_or_default()),
@@ -153,11 +153,6 @@ fn finish(ctx: &Context, inv: &Invocation, heard: &Heard, root: &Path, ok: bool,
     let warnings = heard.diagnostics.len() - errors.len();
     let s = msg::Summary { ok, slot: &ctx.slot_name, sync_secs, build_secs, stats: &stats, errors: errors.len(), warnings, log: &log };
     eprintln!("{}", msg::summary_line(&s));
-}
-
-fn missing_ignored(ctx: &Context, texts: &[String]) -> Vec<String> {
-    let mentioned = project::mentioned_paths(texts.iter().map(String::as_str), &text(&ctx.paths.source), |p| ctx.worktree.join(p).exists());
-    ignored::missing_in_slot(&ctx.worktree, &ctx.paths.source, &mentioned)
 }
 
 /// The worktree's copy of this build's products, made under the slot lock.

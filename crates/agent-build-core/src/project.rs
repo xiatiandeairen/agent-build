@@ -141,14 +141,23 @@ fn relative_path(p: &str) -> Result<String, String> {
 }
 
 /// Paths a build's output mentions, relative to the slot's source, each once, in order: paths under
-/// `slot_src`, then words that look like a path relative to the repository root, as package manifests
-/// and scripts write them ("Pkg/Libraries/Gen.xcframework is missing"). A slot mention runs to a quote
-/// (`'`, `"` or rustc's backquote), a `:` (as in `file:line:col`), a `)` or the end of the line. Text
-/// alone cannot tell where the path stops inside that run: a path may hold spaces (`Gen Dir/x.h`) and
-/// free text may follow it after one (`<path> is missing: run …`). So the path is the longest part
-/// ending at a space or at the run's end for which `exists` holds (the caller asks the worktree); a
-/// mention where none holds names nothing, and so does a relative word that does not exist.
-pub fn mentioned_paths<'a>(lines: impl Iterator<Item = &'a str>, slot_src: &str, exists: impl Fn(&str) -> bool) -> Vec<String> {
+/// `slot_src`, then words that look like a relative path, as package manifests and scripts write
+/// them ("Pkg/Libraries/Gen.xcframework is missing"). A relative word is read against each of `bases`
+/// (directories relative to the root, "" for the root itself): tools write such paths against the
+/// directory they work in, which for SwiftPM and cargo is the package's ("invalid custom path
+/// 'Sources/Gen'" names `<package>/Sources/Gen`), and the message rarely says which. A slot mention
+/// runs to a quote (`'`, `"` or rustc's backquote), a `:` (as in `file:line:col`), a `)` or the end of
+/// the line. Text alone cannot tell where the path stops inside that run: a path may hold spaces
+/// (`Gen Dir/x.h`) and free text may follow it after one (`<path> is missing: run …`). So the path is
+/// the longest part ending at a space or at the run's end for which `exists` holds (the caller asks
+/// the worktree); a mention where none holds names nothing, and so does a word that exists under no
+/// base.
+pub fn mentioned_paths<'a>(
+    lines: impl Iterator<Item = &'a str>,
+    slot_src: &str,
+    bases: &[String],
+    exists: impl Fn(&str) -> bool,
+) -> Vec<String> {
     let prefix = format!("{}/", slot_src.trim_end_matches('/'));
     let mut out: Vec<String> = Vec::new();
     let mut add = |path: &str| {
@@ -175,8 +184,9 @@ pub fn mentioned_paths<'a>(lines: impl Iterator<Item = &'a str>, slot_src: &str,
         words.push_str(rest);
         for word in words.split(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '`' | '(' | ')' | ',' | ';')) {
             let word = word.split(':').next().unwrap_or_default().trim_end_matches(['.', '/']);
-            if word.contains('/') && !word.starts_with(['/', '.', '-', '~', '$', '@']) && exists(word) {
-                add(word);
+            if word.contains('/') && !word.starts_with(['/', '.', '-', '~', '$', '@']) {
+                let under = |base: &String| if base.is_empty() { word.to_string() } else { format!("{base}/{word}") };
+                bases.iter().map(under).filter(|p| exists(p)).for_each(|p| add(&p));
             }
         }
     }
@@ -247,11 +257,12 @@ mod tests {
             "no paths here",
         ];
         // `Gen` exists too: the longest existing part wins.
+        let root = [String::new()];
         let exists = |p: &str| {
             ["App/Generated.swift", "App/A.swift", "Gen Dir/x.h", "Gen", "bsabs/assets/data.bin"].contains(&p)
                 || ["main/Package.swift", "Pkg/Libraries/Gen.xcframework", "Tools/make.sh", "Gen/flag", "b/build.rs"].contains(&p)
         };
-        assert_eq!(mentioned_paths(lines.into_iter(), "/s/src", exists), ["App/Generated.swift", "App/A.swift", "Gen Dir/x.h"]);
+        assert_eq!(mentioned_paths(lines.into_iter(), "/s/src", &root, exists), ["App/Generated.swift", "App/A.swift", "Gen Dir/x.h"]);
         // Free text right after the path, as build scripts and Run Script phases write it; rustc's backquotes.
         let free = [
             "  /s/src/bsabs/assets/data.bin is missing: run ./gen.sh first",
@@ -259,7 +270,7 @@ mod tests {
             "/s/src/nowhere at all",
             "error: couldn't read `/s/src/bsabs/assets/data.bin`: No such file or directory",
         ];
-        assert_eq!(mentioned_paths(free.into_iter(), "/s/src", exists), ["bsabs/assets/data.bin", "Gen Dir/x.h"]);
+        assert_eq!(mentioned_paths(free.into_iter(), "/s/src", &root, exists), ["bsabs/assets/data.bin", "Gen Dir/x.h"]);
         // Relative to the repository root, as a package manifest or a script words it.
         let words = [
             "  main/Package.swift:5: Fatal error: Pkg/Libraries/Gen.xcframework is missing. Run once: bash Tools/make.sh",
@@ -267,9 +278,22 @@ mod tests {
             "thread 'main' panicked at b/build.rs:1:12:",
         ];
         assert_eq!(
-            mentioned_paths(words.into_iter(), "/s/src", exists),
+            mentioned_paths(words.into_iter(), "/s/src", &root, exists),
             ["main/Package.swift", "Pkg/Libraries/Gen.xcframework", "Tools/make.sh", "Gen/flag", "b/build.rs"],
             "absolute, home, variable, URL and absent words are left out"
+        );
+        // Relative to a package's directory, as SwiftPM words a target's custom path; read against
+        // every base, so a word found under two is named under both.
+        let bases = [String::new(), "Mod/Bridge".to_string(), "Mod/Kit".to_string()];
+        let in_pkg = |p: &str| ["Mod/Bridge/Sources/Gen", "Mod/Kit/Sources/Gen", "Sources/Top"].contains(&p);
+        let swiftpm = ["invalid custom path 'Sources/Gen' for target 'Gen'", "invalid custom path 'Sources/Top' for target 'Top'"];
+        assert_eq!(
+            mentioned_paths(swiftpm.into_iter(), "/s/src", &bases, in_pkg),
+            ["Mod/Bridge/Sources/Gen", "Mod/Kit/Sources/Gen", "Sources/Top"]
+        );
+        assert!(
+            mentioned_paths(swiftpm.into_iter(), "/s/src", &root, in_pkg).iter().all(|p| p == "Sources/Top"),
+            "the root alone misses them"
         );
     }
 }
