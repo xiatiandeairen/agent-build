@@ -202,3 +202,37 @@ fn missing_inputs_are_named_wherever_they_sit_and_as_they_would_be_declared() ->
     assert!(w.slot_src().join("App/G.swift").exists(), "the link resolves in the slot");
     Ok(())
 }
+
+// A11.3
+#[test]
+fn missing_inputs_reached_through_ignored_links_are_named_as_sync_carries_them() -> TestResult {
+    let w = World::new("ignored-links");
+    let outside = w.path("outside");
+    write(&outside.join("o.h"), "int o(void);\n");
+    let a = repo(&w.path("app"));
+    write(&a.join(".gitignore"), "Vendor/\nLinked\nOut\nTop\nMid\nReal/\n");
+    commit_all(&a, "ignore vendored inputs and the links to them");
+    write(&a.join("Vendor/v.h"), "int v(void);\n");
+    symlink("Vendor", a.join("Linked"))?;
+    symlink(&outside, a.join("Out"))?;
+    write(&a.join("Real/r.h"), "int r(void);\n");
+    symlink("Real", a.join("Mid"))?;
+    symlink("Mid", a.join("Top"))?;
+    let fail = |file: &str| [("FAKE_ERROR", file.to_string()), ("FAKE_EXIT", "65".to_string())];
+
+    // An ignored link is named itself, as sync copies it, and so is what it points to, in one run;
+    // an absolute link out of the worktree is named and nothing past it; a chain is named link by link.
+    for (file, expected) in [("Linked/v.h", vec!["Linked", "Vendor"]), ("Out/o.h", vec!["Out"]), ("Top/r.h", vec!["Top", "Mid", "Real"])] {
+        let _ = fs::remove_file(a.join(".agents/agent-build/config.yaml"));
+        let r = w.build(&a, &fail(file));
+        assert_eq!(named(&r.stderr()), expected, "{}", r.all());
+
+        // Declared as named: the file resolves in the slot and nothing is named any more.
+        let listed: String = expected.iter().map(|p| format!("  - {p}\n")).collect();
+        write(&a.join(".agents/agent-build/config.yaml"), &format!("ignored_inputs:\n{listed}"));
+        let r = w.build(&a, &fail(file));
+        assert!(!r.stderr().contains(P8), "{}", r.all());
+        assert!(w.slot_src().join(file).exists(), "{file} does not resolve in the slot");
+    }
+    Ok(())
+}
