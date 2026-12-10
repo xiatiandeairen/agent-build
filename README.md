@@ -197,7 +197,7 @@ agent-build is fast and correct when these hold; it does not fix a project that 
 | P5 | Build scripts do not rewrite tracked files | Correct but slower; the files are reported |
 | P6 | Build tools such as macro plugins are reproducible | Correct but slower; see the self-check below |
 | P7 | The cache is shared on one machine only | — |
-| P8 | A clean checkout builds with plain `xcodebuild` from any directory; git-ignored files the build needs are declared in `.agents/agent-build/config.yaml` | The build fails; when the error mentions the missing file's path, agb prints the `ignored_inputs` lines to append to that file |
+| P8 | A clean checkout builds with plain `xcodebuild` from any directory; git-ignored files the build needs are declared in `.agents/agent-build/config.yaml` | The build fails; when an error or warning mentions the missing file's path, agb prints the `ignored_inputs` lines to append to that file |
 
 P6 self-check: delete only the built macro plugin in the slot's DerivedData and build again. If the hit count drops, the plugin binary is not reproducible.
 
@@ -282,7 +282,7 @@ Yes. Builds of the same project take turns in its slot; different projects build
 <details>
 <summary><b>My build needs a generated file that git ignores. Why does it fail in the slot?</b></summary>
 
-The slot gets the worktree's files, uncommitted changes included, except the ones git ignores. List the ignored inputs in `.agents/agent-build/config.yaml` (see [Configuration](#configuration)); when the error mentions the missing file's path, agb tells you which one it is. Ignored files a build makes in the slot (generated code, a virtualenv) stay while the same worktree builds again, and are cleared when another worktree builds, so one worktree never picks up another's generated files; the first build after a switch regenerates them, unless they are listed under `keep_generated`.
+The slot gets the worktree's files, uncommitted changes included, except the ones git ignores. List the ignored inputs in `.agents/agent-build/config.yaml` (see [Configuration](#configuration)); when an error or warning mentions the missing file's path, agb tells you which one it is. Ignored files a build makes in the slot (generated code, a virtualenv) stay while the same worktree builds again, and are cleared when another worktree builds, so one worktree never picks up another's generated files; the first build after a switch regenerates them, unless they are listed under `keep_generated`.
 </details>
 
 <details>

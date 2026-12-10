@@ -292,3 +292,41 @@ fn a_switch_that_clears_nothing_reruns_no_build_script() {
     }
     assert_eq!(fs::metadata(&script).and_then(|m| m.modified()).expect("mtime"), before, "the build script was touched");
 }
+
+/// A program linking a static library its build script finds in the git-ignored `gen/lib`.
+fn linking_ignored(w: &World) -> PathBuf {
+    let app = w.path("app");
+    fs::create_dir_all(app.join("gen/lib")).expect("mkdir");
+    git(&app, &["init", "-q"]);
+    write(&app.join(".gitignore"), "gen/\ntarget/\n");
+    write(&app.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+    write(
+        &app.join("build.rs"),
+        "fn main() {\n    let dir = std::env::var(\"CARGO_MANIFEST_DIR\").unwrap();\n    println!(\"cargo:rustc-link-search=native={dir}/gen/lib\");\n    println!(\"cargo:rustc-link-lib=static=foo\");\n}\n",
+    );
+    write(&app.join("src/main.rs"), "extern \"C\" {\n    fn foo() -> i32;\n}\nfn main() {\n    println!(\"{}\", unsafe { foo() });\n}\n");
+    write(&app.join("foo.c"), "int foo(void) { return 7; }\n");
+    let obj = app.join("gen/foo.o");
+    assert!(Command::new("cc").arg("-c").arg(app.join("foo.c")).arg("-o").arg(&obj).status().expect("cc").success());
+    assert!(Command::new("ar").arg("rcs").arg(app.join("gen/lib/libfoo.a")).arg(&obj).status().expect("ar").success());
+    let lock = Command::new("cargo").arg("generate-lockfile").current_dir(&app).envs(toolchain_env()).status().expect("cargo");
+    assert!(lock.success(), "cargo generate-lockfile");
+    commit_all(&app, "app");
+    app
+}
+
+// A11.5
+#[test]
+fn a_library_directory_only_the_linkers_note_names_is_named() {
+    // rustc's error says only "linking with `cc` failed"; the path is in its note:
+    // "ld: warning: search path '…/gen/lib' not found".
+    let w = World::new("cargo-ignored-link");
+    let a = linking_ignored(&w);
+    let r = agb(&w, &a, &["build"], &[]);
+    assert_ne!(r.code(), 0, "{}", r.all());
+    assert!(r.stderr().contains("run again:\nignored_inputs:\n  - gen\n"), "{}", r.all());
+
+    write(&a.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - gen\n");
+    let r = agb(&w, &a, &["run", "-q"], &[]);
+    assert_eq!((r.code(), r.stdout().trim()), (0, "7"), "{}", r.all());
+}

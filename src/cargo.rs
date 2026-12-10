@@ -135,11 +135,11 @@ fn finish(ctx: &Context, inv: &Invocation, heard: &Heard, root: &Path, ok: bool,
     explanation.iter().for_each(|l| eprintln!("{}", show(l)));
     let mut stats = Stats::default();
     heard.units.iter().for_each(|u| stats.add(u));
-    let texts: Vec<String> = errors
-        .iter()
-        .map(|e| format!("{} {}", e.location.as_deref().unwrap_or_default(), e.message))
-        .chain(explanation.iter().cloned())
-        .collect();
+    // P8 reads all that was said of the failure: each diagnostic with rustc's notes (the linker's
+    // `search path '…' not found` is in a note), errors first, then the explanation, then warnings.
+    let said = |d: &Diagnostic| format!("{} {}", d.location.as_deref().unwrap_or_default(), d.rendered.as_deref().unwrap_or(&d.message));
+    let warnings = heard.diagnostics.iter().filter(|d| !d.error);
+    let texts: Vec<String> = errors.iter().map(|e| said(e)).chain(explanation.iter().cloned()).chain(warnings.map(said)).collect();
     let missing = if ok { Vec::new() } else { missing_ignored(ctx, &texts) };
     let lines = [
         msg::rebuilt_line(&stats),

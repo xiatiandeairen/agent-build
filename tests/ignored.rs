@@ -236,3 +236,25 @@ fn missing_inputs_reached_through_ignored_links_are_named_as_sync_carries_them()
     }
     Ok(())
 }
+
+// A11.5
+#[test]
+fn a_directory_only_a_warning_names_is_named() -> TestResult {
+    // Recorded with the real Xcode: the library sits in the ignored Gen/lib, the errors say only
+    // "Library 'foo' not found", and the path is in the warning "Search path '…/Gen/lib' not found".
+    let w = World::new("ignored-warning");
+    let a = repo(&w.path("app"));
+    write(&a.join(".gitignore"), "Gen/\n");
+    commit_all(&a, "ignore Gen");
+    let fail = [("FAKE_XCRESULT", fixture("xcresult/searchpath").to_string_lossy().into_owned()), ("FAKE_EXIT", "65".to_string())];
+
+    // The worktree has no Gen/lib either: the warning is about something the build does not get anyway.
+    let r = w.build(&a, &fail);
+    assert_eq!(r.code(), 65, "{}", r.all());
+    assert!(!r.stderr().contains(P8), "{}", r.all());
+
+    write(&a.join("Gen/lib/libfoo.a"), "archive\n");
+    let r = w.build(&a, &fail);
+    assert_eq!(named(&r.stderr()), ["Gen"], "{}", r.all());
+    Ok(())
+}
