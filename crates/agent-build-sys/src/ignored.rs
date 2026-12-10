@@ -3,9 +3,10 @@
 //! declare are named when a failed build was looking for them (precondition P8).
 use crate::sync::{copy_if_differs, remove};
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 /// Mirrors each declared path from the worktree into the slot, and removes the paths an earlier
 /// run declared but this one does not. `record` keeps the declared list between runs.
@@ -55,32 +56,74 @@ fn mirror(src: &Path, dst: &Path) -> io::Result<usize> {
     Ok(written)
 }
 
-/// Of the paths a failed build mentioned, those the worktree has and the slot does not. Sync makes
-/// tracked and non-ignored files equal, so these are git-ignored (in the repository or any
-/// submodule) or inside a nested repository sync leaves out; no need to ask git which. Each is
-/// named as listing it under `ignored_inputs` would bring it: through symbolic links to the real
-/// path, and up to the topmost directory missing from the slot (the whole `.xcframework`, not
-/// the header an error named).
+/// Of the paths a failed build mentioned, what listing under `ignored_inputs` would bring into the
+/// slot, measured the way sync carries paths: component by component, a symbolic link taken as a
+/// link. The first component the slot lacks is named as it is (a link, a directory, a file), so
+/// the whole `.xcframework` is named rather than the header an error mentioned. A link the slot
+/// already has (tracked or declared) is followed to its target; so is a link named here, so its
+/// target is named in the same run. A path that leaves the worktree names nothing further. Only
+/// paths the worktree has are named: a file missing there too is nothing a declaration brings.
 pub fn missing_in_slot(worktree: &Path, slot: &Path, mentioned: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for p in mentioned {
-        let Some(real) = worktree.join(p).canonicalize().ok().and_then(|r| r.strip_prefix(worktree).ok().map(Path::to_path_buf)) else {
-            continue; // not in the worktree either, or outside it: nothing a declaration would bring
-        };
-        if real.as_os_str().is_empty() || slot.join(&real).exists() {
+        if !worktree.join(p).exists() {
             continue;
         }
-        let mut top = real.as_path();
-        while let Some(parent) = top.parent().filter(|d| !d.as_os_str().is_empty() && !slot.join(d).exists()) {
-            top = parent;
+        for top in declarable(worktree, slot, Path::new(p)) {
+            let top = top.to_string_lossy().into_owned();
+            if !out.contains(&top) {
+                out.push(top);
+            }
         }
-        let top = top.to_string_lossy().into_owned();
-        if !out.contains(&top) {
-            out.push(top);
-        }
-        if out.len() == 5 {
+        if out.len() >= 5 {
+            out.truncate(5);
             break;
         }
     }
     out
+}
+
+/// The paths along `rel` that the slot lacks, walked one component at a time the way sync carries
+/// them (see `missing_in_slot`). `cur` only ever holds real directories, so a `..` in a link's
+/// target climbs from where the link points, not from where it sits.
+fn declarable(worktree: &Path, slot: &Path, rel: &Path) -> Vec<PathBuf> {
+    let parts = |p: &Path| {
+        p.components()
+            .filter(|c| matches!(c, Component::Normal(_) | Component::ParentDir))
+            .rev()
+            .map(|c| c.as_os_str().to_os_string())
+            .collect::<Vec<OsString>>()
+    };
+    let mut named: Vec<PathBuf> = Vec::new();
+    let mut rest = parts(rel);
+    let mut cur = PathBuf::new();
+    let mut hops = 0;
+    while let Some(name) = rest.pop() {
+        if name == ".." {
+            if !cur.pop() {
+                break; // leaves the worktree
+            }
+            continue;
+        }
+        let next = cur.join(&name);
+        let Ok(meta) = fs::symlink_metadata(worktree.join(&next)) else { break };
+        if fs::symlink_metadata(slot.join(&next)).is_err() && !named.iter().any(|n| next.starts_with(n)) {
+            named.push(next.clone());
+        }
+        if !meta.file_type().is_symlink() {
+            cur = next;
+            continue;
+        }
+        hops += 1;
+        let Some(target) = fs::read_link(worktree.join(&next)).ok().filter(|_| hops <= 40) else { break }; // a loop
+        if target.is_absolute() {
+            // Outside the worktree: a copied absolute link still reaches its target, nothing to declare there.
+            let Ok(inside) = target.strip_prefix(worktree) else { break };
+            cur = PathBuf::new();
+            rest.extend(parts(inside));
+        } else {
+            rest.extend(parts(&target));
+        }
+    }
+    named
 }
