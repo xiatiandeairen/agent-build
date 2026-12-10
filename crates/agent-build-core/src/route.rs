@@ -105,8 +105,8 @@ mod tests {
     fn invocations_that_build_run_in_the_slot() {
         for args in [
             &["build", "-scheme", "App"][..],
-            &["-workspace", "R100.xcworkspace", "-scheme", "R100", "-destination", "generic/platform=iOS Simulator"],
-            &["test", "-scheme", "Modules-Package", "-only-testing:MXIMTests"],
+            &["-workspace", "App.xcworkspace", "-scheme", "App", "-destination", "generic/platform=iOS Simulator"],
+            &["test", "-scheme", "Modules-Package", "-only-testing:IMTests"],
             &["-quiet", "archive", "-scheme", "App", "-archivePath", "a.xcarchive"],
             &["build-for-testing", "-scheme", "App"],
             &["test-without-building", "-xctestrun", "o/App.xctestrun"],
@@ -128,7 +128,7 @@ mod tests {
         for args in [
             &[][..],
             &["-list"],
-            &["-list", "-workspace", "R100.xcworkspace"],
+            &["-list", "-workspace", "App.xcworkspace"],
             &["-version"],
             &["-showsdks"],
             &["-showBuildSettings", "-scheme", "App"],
