@@ -176,7 +176,7 @@ fn finish(ctx: &Context, inv: &args::Invocation, run: &Run) {
         report::p4_line(r.p4.as_deref()),
         report::top_misses_line(&r.cache),
         report::p5_line(&sync::rewritten_by_build(&ctx.worktree, &ctx.paths.source).unwrap_or_default()),
-        report::p8_line(&missing_ignored(ctx, run, &errors, &explanation)),
+        report::p8_line(&missing_ignored(ctx, run, &errors, &explanation, &r.issues)),
     ];
     lines.into_iter().flatten().for_each(|l| eprintln!("{l}"));
     let products = if run.ok { publish_products(ctx, inv) } else { None };
@@ -251,13 +251,24 @@ fn unseen(line: &str, seen: &[String]) -> bool {
     !t.is_empty() && !seen.iter().any(|m| m.contains(t) || m.lines().next().is_some_and(|first| t.contains(first.trim())))
 }
 
-/// P8: git-ignored files a failed build looked for, in what the terminal showed of the failure.
-fn missing_ignored(ctx: &Context, run: &Run, errors: &[&xcresult::Issue], explanation: &[String]) -> Vec<String> {
+/// P8: git-ignored files a failed build looked for, in all it said of the failure: what the
+/// terminal showed (errors, the explanation), then its warnings. A missing search path is only a
+/// warning (`Search path '…/Gen/lib' not found`) while the error names the library alone, so the
+/// path may be nowhere else. Only what the worktree has and the slot lacks is named, so a warning
+/// about anything else names nothing.
+fn missing_ignored(
+    ctx: &Context,
+    run: &Run,
+    errors: &[&xcresult::Issue],
+    explanation: &[String],
+    issues: &[xcresult::Issue],
+) -> Vec<String> {
     if run.ok {
         return Vec::new();
     }
-    let errors = errors.iter().map(|e| format!("{} {}", e.location.as_deref().unwrap_or_default(), e.message));
-    let texts: Vec<String> = errors.chain(explanation.iter().cloned()).collect();
+    let said = |i: &xcresult::Issue| format!("{} {}", i.location.as_deref().unwrap_or_default(), i.message);
+    let warnings = issues.iter().filter(|i| i.severity == Severity::Warning);
+    let texts: Vec<String> = errors.iter().map(|e| said(e)).chain(explanation.iter().cloned()).chain(warnings.map(said)).collect();
     let mentioned = project::mentioned_paths(texts.iter().map(String::as_str), &text(&ctx.paths.source), |p| ctx.worktree.join(p).exists());
     ignored::missing_in_slot(&ctx.worktree, &ctx.paths.source, &mentioned)
 }

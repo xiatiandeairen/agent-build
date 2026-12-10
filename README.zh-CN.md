@@ -197,7 +197,7 @@ agb: ok slot=crate-b481e086 sync=0.1s build=1.3s units fresh=0 rebuilt=4 errors=
 | P5 | 构建脚本不改写被 git 跟踪的文件 | 结果正确但更慢；报告被改写的文件 |
 | P6 | 宏插件这类构建工具编出来的结果可复现 | 结果正确但更慢；见下方自检 |
 | P7 | 缓存只在单机内共享 | — |
-| P8 | 从干净的检出、在任意目录下直接运行 `xcodebuild` 就能编过；编译需要的被 git 忽略的文件在 `.agents/agent-build/config.yaml` 里声明 | 编译失败；错误里带着缺失文件的路径时，agb 给出可直接追加进这个文件的 `ignored_inputs` 片段 |
+| P8 | 从干净的检出、在任意目录下直接运行 `xcodebuild` 就能编过；编译需要的被 git 忽略的文件在 `.agents/agent-build/config.yaml` 里声明 | 编译失败；错误或警告里带着缺失文件的路径时，agb 给出可直接追加进这个文件的 `ignored_inputs` 片段 |
 
 P6 自检：只删掉槽里 DerivedData 中编好的宏插件，再编一次。命中数下降，说明插件二进制不可复现。
 
@@ -282,7 +282,7 @@ agb 只在本机运行，不发送遥测，自己不发起任何网络连接；�
 <details>
 <summary><b>我的编译需要一个被 git 忽略的生成文件，为什么在槽里会失败？</b></summary>
 
-槽里有 worktree 的文件（含未提交的改动），但没有被 git 忽略的文件。在 `.agents/agent-build/config.yaml` 里列出这些被忽略的输入（见[配置](#配置)）；错误里带着缺失文件的路径时，agb 会告诉你是哪一个。编译在槽里生成的被忽略文件（生成代码、virtualenv）在同一个 worktree 再编时保留，换另一个 worktree 编时清掉，所以不会用上别的 worktree 生成的东西；换 worktree 后的第一次编译会重新生成它们，列在 `keep_generated` 里的除外。
+槽里有 worktree 的文件（含未提交的改动），但没有被 git 忽略的文件。在 `.agents/agent-build/config.yaml` 里列出这些被忽略的输入（见[配置](#配置)）；错误或警告里带着缺失文件的路径时，agb 会告诉你是哪一个。编译在槽里生成的被忽略文件（生成代码、virtualenv）在同一个 worktree 再编时保留，换另一个 worktree 编时清掉，所以不会用上别的 worktree 生成的东西；换 worktree 后的第一次编译会重新生成它们，列在 `keep_generated` 里的除外。
 </details>
 
 <details>

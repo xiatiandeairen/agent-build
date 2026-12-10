@@ -45,7 +45,7 @@
 | P5 | 编译流程里的脚本和代码生成器不改写被 git 跟踪的文件；生成物放构建目录，必须放仓库里的内容没变时不重写 | 同上 |
 | P6 | 编译结果只取决于源码和工具链；宏插件这类构建工具编出来的结果可复现 | 照常正确编译，复用变少；不自动检测，见 G6 |
 | P7 | 缓存只在单机内共享 | — |
-| P8 | 从干净的 git 检出、在任意目录下直接运行 xcodebuild 就能编过（不写死 worktree 的绝对路径，不往源码树和构建目录之外写东西）；编译需要的东西由工程自己在 SwiftPM 解析或构建步骤里准备，生成到源码树里的被忽略文件也算（换 worktree 后槽里的这些文件被清掉，agb 让 Cargo 构建脚本重跑来补回，见 S2）；依赖被 git 忽略的本地文件（生成代码、`Pods/`、编好的 xcframework）时，在仓库根目录的 `.agents/agent-build/config.yaml` 里声明（未提交、未忽略的改动会照常同步） | 没声明的被忽略文件不在槽里（换 worktree 时清掉上一个 worktree 留下的，见 S2），编译失败；错误里带着它的路径时，agb 给出可直接追加进声明文件的 `ignored_inputs` 片段（只报符号名、不报路径的错误无从点名） |
+| P8 | 从干净的 git 检出、在任意目录下直接运行 xcodebuild 就能编过（不写死 worktree 的绝对路径，不往源码树和构建目录之外写东西）；编译需要的东西由工程自己在 SwiftPM 解析或构建步骤里准备，生成到源码树里的被忽略文件也算（换 worktree 后槽里的这些文件被清掉，agb 让 Cargo 构建脚本重跑来补回，见 S2）；依赖被 git 忽略的本地文件（生成代码、`Pods/`、编好的 xcframework）时，在仓库根目录的 `.agents/agent-build/config.yaml` 里声明（未提交、未忽略的改动会照常同步） | 没声明的被忽略文件不在槽里（换 worktree 时清掉上一个 worktree 留下的，见 S2），编译失败；错误或警告里带着它的路径时，agb 给出可直接追加进声明文件的 `ignored_inputs` 片段（错误和警告都只报符号名、不报路径时无从点名） |
 
 ### 核心例子
 
@@ -266,7 +266,7 @@ build 和 test 走同一条流程，共 6 步；每步对应下面一个机制�
 | P4 没满足的 target | `build-results` 里有"caching requires explicit module build"警告时，Swift 编译任务都没有缓存提示的 target | 同上 |
 | P5 被改写的文件 | 编完在槽里 `git status` | 约 0.4 秒（实测） |
 | 失败命令自己的输出（只在编译失败时） | build log 里以非 0 退出、错误都不带源码位置的任务（典型是构建脚本打印不带 `error:` 的行后退出 1，Xcode 只记 "Command PhaseScriptExecution failed with a nonzero exit code"），取它的 `commandInvocationDetails.emittedOutput`，去掉已显示的行：`agb: <任务标题> failed; its output:` 加这些行 | 无（build log 已读） |
-| P8 缺的被忽略文件（只在编译失败时） | 从终端上显示过的失败说明（错误、失败命令的输出、原始输出末尾）里找出路径：槽内绝对路径（路径可能含空格、后面可能直接跟说明文字，只看文字分不清在哪结束，所以取 worktree 里存在的最长部分），和相对仓库根写的、worktree 里存在的路径（包清单、脚本的原话如 "Pkg/Libraries/Gen.xcframework is missing"），挑出 worktree 里有、槽里没有的：同步保证被跟踪和未忽略的文件两边一致，缺的只会是被忽略的文件（主仓库或子模块里）或嵌套仓库，不必再问 git。按声明后能带进来的路径给出，算法和同步一致（同步把符号链接当链接复制）：沿路径逐段找槽里缺的第一段原样给出（整个 `.xcframework`，而不是报错里的头文件；被忽略的链接给链接本身），槽里已有的链接和刚给出的链接跟到目标继续找，一轮列全；指到 worktree 外的绝对链接复制进槽照样能用，到此为止；以 `ignored_inputs:` 片段输出，可直接追加进声明文件 | 无 |
+| P8 缺的被忽略文件（只在编译失败时） | 从编译说过的失败说明里找出路径：终端上显示过的（错误、失败命令的输出、原始输出末尾），再加警告，cargo 的诊断取 rustc 的完整文字（含附注）。缺的搜索目录只出警告（`Search path '…/Gen/lib' not found`），错误只说 `Library 'foo' not found`，只看显示的就漏掉；扫警告不会多点名，因为只列 worktree 里有、槽里没有的（工程里失效的搜索路径 worktree 里也没有）。路径有两种：槽内绝对路径（路径可能含空格、后面可能直接跟说明文字，只看文字分不清在哪结束，所以取 worktree 里存在的最长部分），和相对仓库根写的、worktree 里存在的路径（包清单、脚本的原话如 "Pkg/Libraries/Gen.xcframework is missing"），挑出 worktree 里有、槽里没有的：同步保证被跟踪和未忽略的文件两边一致，缺的只会是被忽略的文件（主仓库或子模块里）或嵌套仓库，不必再问 git。按声明后能带进来的路径给出，算法和同步一致（同步把符号链接当链接复制）：沿路径逐段找槽里缺的第一段原样给出（整个 `.xcframework`，而不是报错里的头文件；被忽略的链接给链接本身），槽里已有的链接和刚给出的链接跟到目标继续找，一轮列全；指到 worktree 外的绝对链接复制进槽照样能用，到此为止；以 `ignored_inputs:` 片段输出，可直接追加进声明文件 | 无 |
 | 结果包、产物、归档路径（编译失败时只给结果包；没编译的 test-without-building 不给产物） | worktree 的 `.agents/agent-build/output/` | 产物克隆 0.43 秒（Swiftfin 1.1G，实测） |
 | 汇总行：结果、槽、同步耗时、编译耗时、命中/未命中、错误数、警告数、日志位置 | 以上各项 | 无 |
 
