@@ -157,6 +157,23 @@ pub fn test_failures(lines: &[String], root: &str) -> Vec<String> {
     failed
 }
 
+/// cargo's own `error:` blocks in its stderr, other than "could not compile", which only points at
+/// rustc's diagnostics: a build script that failed, a dependency it could not get. Each runs from
+/// its `error:` line to the next line cargo starts with `error:` or `warning:`.
+pub fn own_errors(stderr: &[String]) -> Vec<String> {
+    let mut inside = false;
+    let mut out = Vec::new();
+    for line in stderr {
+        if line.starts_with("error:") || line.starts_with("warning:") {
+            inside = line.starts_with("error:") && !line.starts_with("error: could not compile `");
+        }
+        if inside {
+            out.push(line.clone());
+        }
+    }
+    out
+}
+
 pub struct Summary<'a> {
     pub ok: bool,
     pub slot: &'a str,

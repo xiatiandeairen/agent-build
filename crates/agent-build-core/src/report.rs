@@ -77,9 +77,20 @@ pub fn test_failure_line(failure: &str) -> String {
     format!("{PREFIX} test failed: {failure}")
 }
 
-/// Before the end of xcodebuild's output, shown when a failed build left no result to read.
-pub fn tail_header(lines: usize) -> String {
-    format!("{PREFIX} no result bundle to read; the last {lines} lines of xcodebuild's output:")
+/// Before the end of xcodebuild's output, shown when it failed before building anything (arguments,
+/// project, package resolution: the result bundle then holds only a placeholder error), or when
+/// nothing read from the bundle explains the failure.
+pub fn tail_header(lines: usize, before_building: bool) -> String {
+    if before_building {
+        format!("{PREFIX} xcodebuild stopped before building; the last {lines} lines of its output:")
+    } else {
+        format!("{PREFIX} nothing in the result bundle explains the failure; the last {lines} lines of xcodebuild's output:")
+    }
+}
+
+/// Before the output of a command whose failure no located error explains.
+pub fn failed_command_header(title: &str) -> String {
+    format!("{PREFIX} {title} failed; its output:")
 }
 
 /// Before xcodebuild starts: its output goes to the log, not the terminal.
@@ -333,7 +344,11 @@ mod tests {
         assert_eq!(issue_line(Some("/w/A.swift:3:7"), Severity::Error, "boom"), "/w/A.swift:3:7: error: boom");
         assert_eq!(issue_line(None, Severity::Warning, "w"), "warning: w");
         assert_eq!(test_failure_line("S/t(): no"), "agb: test failed: S/t(): no");
-        assert!(tail_header(30).starts_with("agb: ") && started_line("s", "/l").contains("/l"));
+        assert!(
+            tail_header(30, true).starts_with("agb: ")
+                && tail_header(30, false).starts_with("agb: ")
+                && started_line("s", "/l").contains("/l")
+        );
         assert_eq!(as_is_line("cargo", &["fmt".into(), "--check".into()]), "agb: not a slot build; running as is: cargo fmt --check");
         assert_eq!(as_is_line("xcodebuild", &[]), "agb: not a slot build; running as is: xcodebuild");
     }

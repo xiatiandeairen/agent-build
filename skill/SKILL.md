@@ -37,8 +37,9 @@ xcodebuild、cargo 的完整输出写进日志，终端只有 agb 整理过的�
 | --- | --- | --- |
 | `<路径>:<行>:<列>: error: ...` | 编译错误 | 到这个 worktree 路径修 |
 | `agb: test failed: <测试>: <原因>` | 测试失败 | 修代码或测试；xcodebuild 的完整信息在 `results=` 的结果包里，cargo 的在 `log=` 的日志里 |
-| `agb: no result bundle to read; the last N lines ...` | xcodebuild：没生成结果包（如工程读不了），后面跟原始输出的末尾 | 从这些行找原因；不够就读 `log=` 的日志 |
-| `agb: the last N lines of cargo's output:` | cargo：失败了但没有编译错误或失败的测试（如构建脚本、链接失败），后面跟 cargo 输出的末尾 | 同上 |
+| `agb: xcodebuild stopped before building; the last N lines of its output:` | xcodebuild：还没开始编译就失败了（参数、scheme、工程、依赖解析），上面那行 `error: xcodebuild encountered an error (N)` 只是占位，原因在后面跟的原始输出末尾 | 从这些行找原因；原话叫你跑的准备脚本要在 worktree 里跑，跑完下一次编译会点名要声明的文件；不够就读 `log=` 的日志 |
+| `agb: <命令> failed; its output:` | xcodebuild：某个命令（多为构建脚本）失败，Xcode 只记了 "Command … failed with a nonzero exit code"，后面跟这个命令自己的输出 | 从这些行找原因 |
+| `agb: the last N lines of cargo's output:` | cargo：失败了但没有编译错误或失败的测试（如构建脚本、链接失败），后面跟 cargo 输出的末尾；有编译错误时，cargo 自己的其他 `error:`（如同时失败的构建脚本）照样列在编译错误后面 | 同上 |
 | `agb: waiting for the slot: <谁>` | 同一项目的另一个编译正在用槽 | 等它结束；agb 随后在热槽上增量编译 |
 | `agb: building in slot ...; xcodebuild's full output: <日志>`（cargo 是 `cargo's full output`） | 开始编译 | 想看进度就 `tail -f` 这个日志 |
 | `agb: rebuilt: <包>, ...` | cargo：这次重编了本项目哪些包 | 时间花在这些包上；同一提交在别的 worktree 编过时应当没有这行 |

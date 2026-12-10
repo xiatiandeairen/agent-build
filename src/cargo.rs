@@ -14,7 +14,6 @@ use agent_build_core::{output, project, slot};
 use agent_build_sys::lock::SlotLock;
 use agent_build_sys::run::{self, Ended, Stream};
 use agent_build_sys::{deliver, ignored, sync};
-use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -30,8 +29,8 @@ struct Heard {
     units: Vec<Unit>,
     /// Output of programs and test harnesses cargo ran (not its JSON messages).
     plain: Vec<String>,
-    /// The end of cargo's own output (stderr), for a failure nothing else explains.
-    tail: VecDeque<String>,
+    /// cargo's own output (stderr): its errors, and its end for a failure nothing else explains.
+    stderr: Vec<String>,
 }
 
 pub fn run(ctx: &Context, inv: &Invocation, lock: &SlotLock, sync_secs: f64) -> Outcome {
@@ -105,17 +104,14 @@ fn listen(
         }
         (Stream::Err, _) => {
             write(line);
-            heard.tail.push_back(line.to_string());
-            if heard.tail.len() > TAIL {
-                heard.tail.pop_front();
-            }
+            heard.stderr.push(line.to_string());
         }
     });
     (ended, heard)
 }
 
-/// Report lines, in order: errors, failed tests (or the end of cargo's output when a failure has
-/// no other explanation), what was rebuilt, P5, P8, products, summary.
+/// Report lines, in order: errors, failed tests, what else explains a failure (cargo's own errors,
+/// or the end of its output when nothing else does), what was rebuilt, P5, P8, products, summary.
 fn finish(ctx: &Context, inv: &Invocation, heard: &Heard, root: &Path, ok: bool, (sync_secs, build_secs): (f64, f64)) {
     let (src, wt) = (text(&ctx.paths.source), text(&ctx.worktree));
     let show = |s: &str| output::to_caller(s, &src, &wt).into_owned();
@@ -125,17 +121,25 @@ fn finish(ctx: &Context, inv: &Invocation, heard: &Heard, root: &Path, ok: bool,
     }
     let failures = if inv.kind == Kind::Test { msg::test_failures(&heard.plain, &text(root)) } else { Vec::new() };
     failures.iter().for_each(|f| eprintln!("{}", report::test_failure_line(&show(f))));
-    if !ok && errors.is_empty() && failures.is_empty() {
-        eprintln!("agb: the last {} lines of cargo's output:", heard.tail.len());
-        heard.tail.iter().for_each(|l| eprintln!("{}", show(l)));
-    }
+    let tail = &heard.stderr[heard.stderr.len().saturating_sub(TAIL)..];
+    // Without diagnostics or failed tests the end of cargo's output explains the failure; with them,
+    // cargo's own errors still might (a build script that failed beside a compile error).
+    let explanation: Vec<String> = if ok {
+        Vec::new()
+    } else if errors.is_empty() && failures.is_empty() {
+        eprintln!("agb: the last {} lines of cargo's output:", tail.len());
+        tail.to_vec()
+    } else {
+        msg::own_errors(&heard.stderr)
+    };
+    explanation.iter().for_each(|l| eprintln!("{}", show(l)));
     let mut stats = Stats::default();
     heard.units.iter().for_each(|u| stats.add(u));
-    let texts: Vec<String> = if errors.is_empty() {
-        heard.tail.iter().cloned().collect()
-    } else {
-        errors.iter().map(|e| format!("{} {}", e.location.as_deref().unwrap_or_default(), e.message)).collect()
-    };
+    let texts: Vec<String> = errors
+        .iter()
+        .map(|e| format!("{} {}", e.location.as_deref().unwrap_or_default(), e.message))
+        .chain(explanation.iter().cloned())
+        .collect();
     let missing = if ok { Vec::new() } else { missing_ignored(ctx, &texts) };
     let lines = [
         msg::rebuilt_line(&stats),

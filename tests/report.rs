@@ -110,5 +110,51 @@ fn failed_tests_are_named_with_their_reasons() {
         "{}",
         r.all()
     );
-    assert!(!r.stderr().contains("no result bundle to read"), "{}", r.all());
+    assert!(!r.stderr().contains("stopped before building"), "{}", r.all());
+}
+
+// A7.11
+#[test]
+fn a_build_that_stopped_before_building_shows_what_xcodebuild_said_and_names_the_ignored_file() -> TestResult {
+    let w = World::new("report-notbuilt");
+    let a = repo(&w.path("app"));
+    write(&a.join(".gitignore"), "*.generated\nPkg/Libraries/\n");
+    commit_all(&a, "ignore the built framework");
+    write(&a.join("Pkg/Libraries/Gen.xcframework/Info.plist"), "<plist/>\n");
+    let raw = w.path("raw.log");
+    write(
+        &raw,
+        "Resolve Package Graph\nxcodebuild: error: Could not resolve package dependencies:\n  main/Package.swift:5: Fatal error: Pkg/Libraries/Gen.xcframework is missing. Run once from the repo root: bash make-gen.sh\n",
+    );
+    let r = w.build(&a, &[bundle("notbuilt"), ("FAKE_EXIT", "74".to_string()), ("FAKE_OUTPUT", raw.to_string_lossy().into_owned())]);
+    assert_eq!(r.code(), 74, "{}", r.all());
+    let err = r.stderr();
+    assert!(err.contains("error: xcodebuild encountered an error (74)"), "{err}");
+    assert!(err.contains("agb: xcodebuild stopped before building; the last "), "{err}");
+    assert!(err.contains("Pkg/Libraries/Gen.xcframework is missing. Run once from the repo root: bash make-gen.sh"), "{err}");
+    assert!(
+        err.contains("and run again:\nignored_inputs:\n  - Pkg\n"),
+        "named from the relative path, as the top directory the slot lacks: {err}"
+    );
+    Ok(())
+}
+
+// A7.11
+#[test]
+fn a_failed_command_with_no_located_error_shows_its_own_output_not_the_raw_tail() {
+    let w = World::new("report-script");
+    let a = repo(&w.path("app"));
+    let raw = w.path("raw.log");
+    write(&raw, "PhaseScriptExecution Check\n    export A=1\nGen/flag missing; run make-gen.sh first\n** BUILD FAILED **\n");
+    let r = w.build(&a, &[bundle("script"), ("FAKE_EXIT", "65".to_string()), ("FAKE_OUTPUT", raw.to_string_lossy().into_owned())]);
+    assert_eq!(r.code(), 65, "{}", r.all());
+    let err = r.stderr();
+    let lines: Vec<&str> = err.lines().collect();
+    let at = lines.iter().position(|l| *l == "agb: Run custom shell script 'Check' failed; its output:").expect(&err);
+    assert_eq!(lines[at + 1], "Gen/flag missing; run make-gen.sh first", "{err}");
+    assert!(!err.contains("stopped before building") && !err.contains("BUILD FAILED") && !err.contains("export A=1"), "{err}");
+
+    // An error pinned to a source line explains itself: no command output, no raw tail.
+    let compile = w.build(&a, &[bundle("error"), ("FAKE_EXIT", "65".to_string()), ("FAKE_OUTPUT", raw.to_string_lossy().into_owned())]);
+    assert!(!compile.stderr().contains("its output:") && !compile.stderr().contains("stopped before building"), "{}", compile.all());
 }

@@ -1,6 +1,9 @@
 //! Against JSON recorded from the real xcresulttool (Xcode 27.2) on tests/fixtures/SampleApp:
 //! `hits` rebuilt from a warm cache, `error` with a compile error and a warning, `p4` with
 //! explicit modules off, `testfail` with a failing unit test. Paths are replaced by `@SRC@`.
+//! From small projects in the same Xcode: `notbuilt`, package resolution stopped by a manifest's
+//! `fatalError` (xcodebuild exits 74, no build log); `script`, a build phase that printed a plain
+//! line and exited 1.
 use super::*;
 use crate::json::parse;
 
@@ -12,6 +15,9 @@ fn fixture(name: &str, kind: &str) -> Json {
         ("p4", "build") => include_str!("../../../tests/fixtures/xcresult/p4/build.json"),
         ("p4", "log") => include_str!("../../../tests/fixtures/xcresult/p4/log.json"),
         ("testfail", "tests") => include_str!("../../../tests/fixtures/xcresult/testfail/tests.json"),
+        ("notbuilt", "build") => include_str!("../../../tests/fixtures/xcresult/notbuilt/build.json"),
+        ("script", "build") => include_str!("../../../tests/fixtures/xcresult/script/build.json"),
+        ("script", "log") => include_str!("../../../tests/fixtures/xcresult/script/log.json"),
         _ => "",
     };
     parse(text).unwrap()
@@ -68,4 +74,19 @@ fn splits_the_build_into_phases_from_the_log_sections() {
     let total = fixture("hits", "log").get("duration").num().unwrap();
     assert!((p.iter().map(|(_, d)| d).sum::<f64>() - total).abs() < 1e-6, "phases add up to the build's duration");
     assert!(phases(&Json::Null).is_empty());
+}
+
+// A7.11
+#[test]
+fn takes_the_output_of_failed_commands_no_located_error_explains() {
+    let script = unexplained_commands(&fixture("script", "build"), &fixture("script", "log"));
+    assert_eq!(script.len(), 1, "{script:#?}");
+    assert_eq!(script[0].title, "Run custom shell script 'Check'");
+    assert_eq!(script[0].output.first().map(String::as_str), Some("Gen/flag missing; run make-gen.sh first"));
+    let placeholder = issues(&fixture("notbuilt", "build"));
+    assert_eq!((placeholder.len(), placeholder[0].location.as_deref()), (1, None), "one error, pinned nowhere: {placeholder:#?}");
+    assert!(placeholder[0].message.contains("encountered an error (74)"));
+    assert!(unexplained_commands(&fixture("notbuilt", "build"), &Json::Null).is_empty(), "nothing ran: no build log");
+    assert!(unexplained_commands(&fixture("hits", "build"), &fixture("hits", "log")).is_empty());
+    assert!(unexplained_commands(&fixture("p4", "build"), &fixture("p4", "log")).is_empty());
 }

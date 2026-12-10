@@ -165,6 +165,49 @@ pub fn phases(log: &Json) -> Vec<(&'static str, f64)> {
     out
 }
 
+/// A command that failed with none of its errors pinned to a source location (a build script, a
+/// tool run by a build phase): Xcode records only "Command X failed with a nonzero exit code" for
+/// it, so what it printed is the explanation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedCommand {
+    pub title: String,
+    pub output: Vec<String>,
+}
+
+/// The failed commands of the build log that no located error in `build_results` explains.
+pub fn unexplained_commands(build_results: &Json, log: &Json) -> Vec<FailedCommand> {
+    let located: Vec<&str> = build_results
+        .get("errors")
+        .items()
+        .iter()
+        .filter(|e| e.get("sourceURL").str().and_then(location).is_some())
+        .filter_map(|e| e.get("message").str())
+        .collect();
+    let pinned = |t: &Json| {
+        t.get("messages")
+            .items()
+            .iter()
+            .any(|m| m.get("type").str() == Some("error") && m.get("title").str().is_some_and(|x| located.contains(&x)))
+    };
+    tasks(log)
+        .filter(|t| t.get("result").str() == Some("failed"))
+        .filter(|t| t.get("commandInvocationDetails").get("exitCode").num().is_some_and(|c| c != 0.0))
+        .filter(|t| !pinned(t))
+        .map(|t| FailedCommand {
+            title: t.get("title").str().unwrap_or_default().to_string(),
+            output: t
+                .get("commandInvocationDetails")
+                .get("emittedOutput")
+                .str()
+                .unwrap_or_default()
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .map(str::to_string)
+                .collect(),
+        })
+        .collect()
+}
+
 /// The build's task sections: the direct subsections of the log's root.
 fn tasks(log: &Json) -> impl Iterator<Item = &Json> {
     log.get("subsections").items().iter()

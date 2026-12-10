@@ -106,7 +106,7 @@ fn a_failed_build_is_reported_as_is_once_with_its_exit_code_and_log() -> TestRes
     let env = [("FAKE_EXIT", "65".to_string()), ("FAKE_ERROR", "App/A.swift".to_string()), ("FAKE_COUNT", count.to_string_lossy().into())];
     let r = w.build(&a, &env);
     assert_eq!(r.code(), 65, "{}", r.all());
-    assert!(r.stderr().contains("agb: no result bundle to read; the last"), "{}", r.all());
+    assert!(r.stderr().contains("agb: xcodebuild stopped before building; the last"), "{}", r.all());
     assert!(r.stderr().contains(&format!("{}/App/A.swift:1:1: error: boom", a.display())), "{}", r.all());
     assert!(!r.stderr().lines().any(|l| l.contains("error: boom") && l.contains("/slots/")), "the error points into the slot: {}", r.all());
     assert!(r.stderr().contains("agb: failed slot="), "{}", r.all());
