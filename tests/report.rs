@@ -158,3 +158,20 @@ fn a_failed_command_with_no_located_error_shows_its_own_output_not_the_raw_tail(
     let compile = w.build(&a, &[bundle("error"), ("FAKE_EXIT", "65".to_string()), ("FAKE_OUTPUT", raw.to_string_lossy().into_owned())]);
     assert!(!compile.stderr().contains("its output:") && !compile.stderr().contains("stopped before building"), "{}", compile.all());
 }
+
+// A11.2
+#[test]
+fn a_path_written_relative_to_a_package_is_named_from_the_root() {
+    let w = World::new("report-pkg-relative");
+    let a = repo(&w.path("app"));
+    write(&a.join("Mod/Bridge/Package.swift"), "// swift-tools-version:5.9\n");
+    write(&a.join("Mod/Bridge/Sources/Kit/K.swift"), "let k = 1\n");
+    write(&a.join(".gitignore"), "*.generated\nMod/Bridge/Sources/Gen/\n");
+    commit_all(&a, "a package with a generated target");
+    write(&a.join("Mod/Bridge/Sources/Gen/core_ffi.swift"), "let gen = 1\n");
+    let raw = w.path("raw.log");
+    write(&raw, "xcodebuild: error: Could not resolve package dependencies:\n  invalid custom path 'Sources/Gen' for target 'Gen'\n");
+    let r = w.build(&a, &[bundle("notbuilt"), ("FAKE_EXIT", "74".to_string()), ("FAKE_OUTPUT", raw.to_string_lossy().into_owned())]);
+    assert!(r.stderr().contains("invalid custom path 'Sources/Gen'"), "{}", r.all());
+    assert!(r.stderr().contains("ignored_inputs:\n  - Mod/Bridge/Sources/Gen\n"), "{}", r.all());
+}

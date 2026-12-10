@@ -149,6 +149,20 @@ pub fn cargo_manifests(slot: &Path) -> io::Result<Vec<String>> {
     Ok(String::from_utf8_lossy(&out).split('\0').filter(|p| !p.is_empty()).map(String::from).collect())
 }
 
+/// Directories of the tracked package manifests (`Package.swift`, `Cargo.toml`) of the caller's
+/// checkout and its initialised submodules, relative to it; the root is "" when it has one.
+pub fn manifest_dirs(dir: &Path) -> io::Result<Vec<String>> {
+    let out =
+        git(At::Caller(dir), &["ls-files", "-z", "--recurse-submodules", "--", ":(glob)**/Package.swift", ":(glob)**/Cargo.toml"], None)?;
+    let mut dirs: Vec<String> = String::from_utf8_lossy(&out)
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(|p| p.rsplit_once('/').map_or("", |(d, _)| d).to_string())
+        .collect();
+    dirs.dedup();
+    Ok(dirs)
+}
+
 /// Put these tracked paths back to their HEAD content.
 pub fn restore(slot: &Path, paths: &[String]) -> io::Result<()> {
     if paths.is_empty() {

@@ -10,7 +10,7 @@ use agent_build_core::xcresult::{self, Severity};
 use agent_build_core::{config, output, project};
 use agent_build_sys::lock::SlotLock;
 use agent_build_sys::run::{self, Ended};
-use agent_build_sys::{cache, deliver, ignored, sync, xcresult as tool};
+use agent_build_sys::{cache, deliver, git, ignored, sync, xcresult as tool};
 use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
@@ -269,7 +269,15 @@ fn missing_ignored(
     let said = |i: &xcresult::Issue| format!("{} {}", i.location.as_deref().unwrap_or_default(), i.message);
     let warnings = issues.iter().filter(|i| i.severity == Severity::Warning);
     let texts: Vec<String> = errors.iter().map(|e| said(e)).chain(explanation.iter().cloned()).chain(warnings.map(said)).collect();
-    let mentioned = project::mentioned_paths(texts.iter().map(String::as_str), &text(&ctx.paths.source), |p| ctx.worktree.join(p).exists());
+    missing_in_slot(ctx, &texts)
+}
+
+/// The git-ignored files these failure texts mention that the worktree has and the slot lacks.
+/// Relative paths are read against the root and every package directory (P8).
+pub fn missing_in_slot(ctx: &Context, texts: &[String]) -> Vec<String> {
+    let bases: Vec<String> = std::iter::once(String::new()).chain(git::manifest_dirs(&ctx.worktree).unwrap_or_default()).collect();
+    let mentioned =
+        project::mentioned_paths(texts.iter().map(String::as_str), &text(&ctx.paths.source), &bases, |p| ctx.worktree.join(p).exists());
     ignored::missing_in_slot(&ctx.worktree, &ctx.paths.source, &mentioned)
 }
 
