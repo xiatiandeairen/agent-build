@@ -5,6 +5,7 @@ use super::*;
 const OK: &str = include_str!("../../../tests/fixtures/cargo-ok.json");
 const ERROR: &str = include_str!("../../../tests/fixtures/cargo-error.json");
 const TEST_FAILED: &str = include_str!("../../../tests/fixtures/cargo-test-failed.txt");
+const STDERR_MIXED: &str = include_str!("../../../tests/fixtures/cargo-stderr-mixed.txt");
 
 fn messages(text: &str) -> Vec<Message> {
     text.lines().filter_map(|l| message(l, "/slot")).collect()
@@ -73,4 +74,15 @@ fn names_failed_tests_with_where_they_panicked() {
     assert_eq!(test_failures(&lines, "/w"), ["tests::version_is_set: /w/core/src/lib.rs:11:9: SAMPLE_FAIL is set"]);
     assert_eq!(test_failures(&["test a::b ... FAILED".to_string()], "/w"), ["a::b"]);
     assert!(test_failures(&["test a ... ok".to_string()], "/w").is_empty());
+}
+
+// A21.3
+#[test]
+fn keeps_cargos_own_errors_that_no_diagnostic_explains() {
+    let stderr: Vec<String> = STDERR_MIXED.lines().map(str::to_string).collect();
+    let own = own_errors(&stderr);
+    assert_eq!(own.first().map(String::as_str), Some("error: failed to run custom build command for `b v0.1.0 (/slot/b)`"), "{own:#?}");
+    assert!(own.iter().any(|l| l.contains("gen/core.h missing: run ./gen.sh first")), "the panic message: {own:#?}");
+    assert!(!own.iter().any(|l| l.contains("could not compile") || l.contains("Compiling") || l.starts_with("warning:")), "{own:#?}");
+    assert!(own_errors(&["error: could not compile `a` (lib) due to 1 previous error".to_string()]).is_empty());
 }

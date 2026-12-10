@@ -265,13 +265,14 @@ build 和 test 走同一条流程，共 6 步；每步对应下面一个机制�
 | 阶段耗时：解析依赖、依赖图、规划、执行 | build log 顶层各节的 `duration` | 同上 |
 | P4 没满足的 target | `build-results` 里有"caching requires explicit module build"警告时，Swift 编译任务都没有缓存提示的 target | 同上 |
 | P5 被改写的文件 | 编完在槽里 `git status` | 约 0.4 秒（实测） |
-| P8 缺的被忽略文件（只在编译失败时） | 从错误里找出槽内路径（路径可能含空格、后面可能直接跟说明文字，只看文字分不清在哪结束，所以取 worktree 里存在的最长部分），挑出 worktree 里有、槽里没有的：同步保证被跟踪和未忽略的文件两边一致，缺的只会是被忽略的文件（主仓库或子模块里）或嵌套仓库，不必再问 git。按声明后能带进来的路径给出：符号链接解析到真实路径，再上溯到槽里缺失的最上层目录（整个 `.xcframework`，而不是报错里的头文件）；以 `ignored_inputs:` 片段输出，可直接追加进声明文件 | 无 |
+| 失败命令自己的输出（只在编译失败时） | build log 里以非 0 退出、错误都不带源码位置的任务（典型是构建脚本打印不带 `error:` 的行后退出 1，Xcode 只记 "Command PhaseScriptExecution failed with a nonzero exit code"），取它的 `commandInvocationDetails.emittedOutput`，去掉已显示的行：`agb: <任务标题> failed; its output:` 加这些行 | 无（build log 已读） |
+| P8 缺的被忽略文件（只在编译失败时） | 从终端上显示过的失败说明（错误、失败命令的输出、原始输出末尾）里找出路径：槽内绝对路径（路径可能含空格、后面可能直接跟说明文字，只看文字分不清在哪结束，所以取 worktree 里存在的最长部分），和相对仓库根写的、worktree 里存在的路径（包清单、脚本的原话如 "Pkg/Libraries/Gen.xcframework is missing"），挑出 worktree 里有、槽里没有的：同步保证被跟踪和未忽略的文件两边一致，缺的只会是被忽略的文件（主仓库或子模块里）或嵌套仓库，不必再问 git。按声明后能带进来的路径给出：符号链接解析到真实路径，再上溯到槽里缺失的最上层目录（整个 `.xcframework`，而不是报错里的头文件）；以 `ignored_inputs:` 片段输出，可直接追加进声明文件 | 无 |
 | 结果包、产物、归档路径（编译失败时只给结果包；没编译的 test-without-building 不给产物） | worktree 的 `.agents/agent-build/output/` | 产物克隆 0.43 秒（Swiftfin 1.1G，实测） |
 | 汇总行：结果、槽、同步耗时、编译耗时、命中/未命中、错误数、警告数、日志位置 | 以上各项 | 无 |
 
 - 路径改写：输出里的槽路径改写成 worktree 路径，否则 agent 会去改槽里的文件。macOS 的 `/var`、`/tmp`、`/etc` 是指向 `/private/...` 的链接，Xcode 输出这类路径时会去掉 `/private`；所以 agb 算出槽路径时就统一成 Xcode 的写法（`/private/tmp/…` 记作 `/tmp/…`），编译和改写都用这一种写法。
-- **出错与恢复**：编译失败但读不到结果包（工程文件读不了、xcodebuild 没起来）→ 输出原始输出的最后 30 行，不让失败无声。结果包和日志每次运行前删掉重建，只保留最近一次。
-- **反例**：Xcode 改了结果包的字段名 → 读不到的项为空（错误列表空、计数为 0），编译结果和退出码不受影响；失败时有原始输出最后 30 行兜底。冒烟测试用真 xcresulttool 校验一次编译错误能读出来。
+- **出错与恢复**：xcodebuild 没开始编译就失败（参数、scheme、工程、依赖解析；结果包没有 build log，只有一条 "xcodebuild encountered an error (N)" 这样不带位置的占位错误，或者根本没有结果包）→ 输出原始输出最后 30 行里还没显示过的，不让失败无声；这时结果包里确实没有别的说明，原话只在原始输出里。编译开始后的失败仍从结果包说明（带位置的错误、失败命令的输出、失败的测试）。结果包和日志每次运行前删掉重建，只保留最近一次。
+- **反例**：Xcode 改了结果包的字段名 → 读不到的项为空（错误列表空、计数为 0），编译结果和退出码不受影响；失败、而结果包里读不出任何错误和失败命令时，同样输出原始输出最后 30 行兜底。冒烟测试用真 xcresulttool 校验一次编译错误能读出来。
 - 输出末尾示例：
 
 ```
@@ -333,7 +334,7 @@ agb: failed slot=my-app-1a2b3c4d sync=1.1s build=35.9s cache hit=46 miss=23 erro
 | R2 | 多步出包（生成绑定、lipo、打包）读 `output/target/` 里的产物，不读槽 | 读到别的 worktree 后来编的东西 |
 | R3 | 构建脚本调用的 C/C++ 编译器前面没有缓存（PATH 上的 `cc` shim、`HOST_CC`/`CC` 里的包装前缀） | 缓存 key 漏掉影响结果的输入时，C 产物编错；agb 不检测 |
 
-**输出**（终端，编完）：错误按 `worktree 路径:行:列: error: 信息`（rustc 的完整文字在 `build.log`）、失败的测试、`agb: rebuilt: <重编的本项目包>`、P5、P8、`products=`、汇总行 `agb: ok slot=… sync=… build=… units fresh=N rebuilt=M errors=… warnings=… log=…`。`fresh`、`rebuilt` 来自 Cargo 消息里每个单元的 `fresh` 字段。构建脚本的运行次数不显示：Cargo 对没重跑的构建脚本也发 `build-script-executed`，数不出重跑了几个（实测：空编译仍有 26 条）。
+**输出**（终端，编完）：错误按 `worktree 路径:行:列: error: 信息`（rustc 的完整文字在 `build.log`）、失败的测试、有错误或失败的测试时 cargo stderr 里自己的其他 `error:` 块（同时失败的构建脚本；"could not compile" 只是指向 rustc 的错误，不算）、没有时 cargo 输出的最后 30 行、`agb: rebuilt: <重编的本项目包>`、P5、P8、`products=`、汇总行 `agb: ok slot=… sync=… build=… units fresh=N rebuilt=M errors=… warnings=… log=…`。`fresh`、`rebuilt` 来自 Cargo 消息里每个单元的 `fresh` 字段。构建脚本的运行次数不显示：Cargo 对没重跑的构建脚本也发 `build-script-executed`，数不出重跑了几个（实测：空编译仍有 26 条）。
 
 **比过的候选**：让 kache 留在槽里（切回快，但继承它的 key 漏洞，违反 G5）；Rust 1.99 的共享 build-dir（跨 worktree 用错产物，见上）；`agb run` 在槽里跑整个出包脚本（越过"只管编译"，D4）；把整个 target 目录拷给调用方（GB 级中间产物）。
 

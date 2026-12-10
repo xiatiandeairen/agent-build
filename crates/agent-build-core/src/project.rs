@@ -140,27 +140,44 @@ fn relative_path(p: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-/// Paths under `slot_src` that a build's output mentions, relative to it, each once, in order.
-/// A mention runs to a quote (`'`, `"` or rustc's backquote), a `:` (as in `file:line:col`), a `)` or
-/// the end of the line. Text alone cannot tell where the path stops inside that run: a path may hold
-/// spaces (`Gen Dir/x.h`) and free text may follow it after one (`<path> is missing: run …`). So the
-/// path is the longest part ending at a space or at the run's end for which `exists` holds (the
-/// caller asks the worktree); a mention where none holds names nothing.
+/// Paths a build's output mentions, relative to the slot's source, each once, in order: paths under
+/// `slot_src`, then words that look like a path relative to the repository root, as package manifests
+/// and scripts write them ("Pkg/Libraries/Gen.xcframework is missing"). A slot mention runs to a quote
+/// (`'`, `"` or rustc's backquote), a `:` (as in `file:line:col`), a `)` or the end of the line. Text
+/// alone cannot tell where the path stops inside that run: a path may hold spaces (`Gen Dir/x.h`) and
+/// free text may follow it after one (`<path> is missing: run …`). So the path is the longest part
+/// ending at a space or at the run's end for which `exists` holds (the caller asks the worktree); a
+/// mention where none holds names nothing, and so does a relative word that does not exist.
 pub fn mentioned_paths<'a>(lines: impl Iterator<Item = &'a str>, slot_src: &str, exists: impl Fn(&str) -> bool) -> Vec<String> {
     let prefix = format!("{}/", slot_src.trim_end_matches('/'));
     let mut out: Vec<String> = Vec::new();
+    let mut add = |path: &str| {
+        if !path.is_empty() && !out.iter().any(|p| p == path) {
+            out.push(path.to_string());
+        }
+    };
     for line in lines {
         let mut rest = line;
+        let mut words = String::new(); // the line without its slot paths
         while let Some(at) = rest.find(&prefix) {
+            words.push_str(&rest[..at]);
             let tail = &rest[at + prefix.len()..];
             let end = tail.find(['\'', '"', '`', ':', ')']).unwrap_or(tail.len());
             let run = &tail[..end];
             let ends: Vec<usize> = run.char_indices().filter(|(_, c)| c.is_whitespace()).map(|(i, _)| i).chain([run.len()]).collect();
-            let path = ends.iter().rev().map(|&i| run[..i].trim_end_matches(['.', ',', ';', ' '])).find(|p| !p.is_empty() && exists(p));
-            if let Some(path) = path.filter(|p| !out.iter().any(|o| o == p)) {
-                out.push(path.to_string());
+            if let Some(path) =
+                ends.iter().rev().map(|&i| run[..i].trim_end_matches(['.', ',', ';', ' '])).find(|p| !p.is_empty() && exists(p))
+            {
+                add(path);
             }
             rest = &tail[end..];
+        }
+        words.push_str(rest);
+        for word in words.split(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '`' | '(' | ')' | ',' | ';')) {
+            let word = word.split(':').next().unwrap_or_default().trim_end_matches(['.', '/']);
+            if word.contains('/') && !word.starts_with(['/', '.', '-', '~', '$', '@']) && exists(word) {
+                add(word);
+            }
         }
     }
     out
@@ -230,7 +247,10 @@ mod tests {
             "no paths here",
         ];
         // `Gen` exists too: the longest existing part wins.
-        let exists = |p: &str| ["App/Generated.swift", "App/A.swift", "Gen Dir/x.h", "Gen", "bsabs/assets/data.bin"].contains(&p);
+        let exists = |p: &str| {
+            ["App/Generated.swift", "App/A.swift", "Gen Dir/x.h", "Gen", "bsabs/assets/data.bin"].contains(&p)
+                || ["main/Package.swift", "Pkg/Libraries/Gen.xcframework", "Tools/make.sh", "Gen/flag", "b/build.rs"].contains(&p)
+        };
         assert_eq!(mentioned_paths(lines.into_iter(), "/s/src", exists), ["App/Generated.swift", "App/A.swift", "Gen Dir/x.h"]);
         // Free text right after the path, as build scripts and Run Script phases write it; rustc's backquotes.
         let free = [
@@ -240,5 +260,16 @@ mod tests {
             "error: couldn't read `/s/src/bsabs/assets/data.bin`: No such file or directory",
         ];
         assert_eq!(mentioned_paths(free.into_iter(), "/s/src", exists), ["bsabs/assets/data.bin", "Gen Dir/x.h"]);
+        // Relative to the repository root, as a package manifest or a script words it.
+        let words = [
+            "  main/Package.swift:5: Fatal error: Pkg/Libraries/Gen.xcframework is missing. Run once: bash Tools/make.sh",
+            "Gen/flag missing; run ./make-gen.sh first (see https://x.dev/a/b, ~/notes/a, $SRCROOT/c/d, Not/There)",
+            "thread 'main' panicked at b/build.rs:1:12:",
+        ];
+        assert_eq!(
+            mentioned_paths(words.into_iter(), "/s/src", exists),
+            ["main/Package.swift", "Pkg/Libraries/Gen.xcframework", "Tools/make.sh", "Gen/flag", "b/build.rs"],
+            "absolute, home, variable, URL and absent words are left out"
+        );
     }
 }

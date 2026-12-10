@@ -17,7 +17,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-/// Lines of raw output shown when a failed build left no result bundle to read.
+/// Lines of raw output shown when xcodebuild stopped before building, and of a failed command's output.
 const TAIL: usize = 30;
 
 /// Refuses `test-without-building` by scheme unless the container's test products in the slot are
@@ -128,6 +128,10 @@ struct Results {
     cache: xcresult::CacheStats,
     p4: Option<Vec<String>>,
     phases: Vec<(&'static str, f64)>,
+    unexplained: Vec<xcresult::FailedCommand>,
+    /// The bundle holds a build log. Without one xcodebuild stopped before building (arguments,
+    /// project, package resolution, or no bundle at all) and recorded at most a placeholder error.
+    built: bool,
 }
 
 fn read_results(bundle: &Path, action: Action) -> Results {
@@ -141,11 +145,13 @@ fn read_results(bundle: &Path, action: Action) -> Results {
         cache: xcresult::cache(&log),
         p4: xcresult::p4_targets(&build, &log),
         phases: xcresult::phases(&log),
+        unexplained: xcresult::unexplained_commands(&build, &log),
+        built: !matches!(log, Json::Null),
     }
 }
 
-/// Report lines, in order: errors, failed tests (or the end of the raw output when a failed
-/// build left nothing to read), phases, P4, top misses, P5, P8, output locations, summary.
+/// Report lines, in order: errors, failed tests, what else explains a failure (`explain`), phases,
+/// P4, top misses, P5, P8, output locations, summary.
 fn finish(ctx: &Context, inv: &args::Invocation, run: &Run) {
     let (src, wt) = (text(&ctx.paths.source), text(&ctx.worktree));
     let show = |s: &str| output::to_caller(s, &src, &wt).into_owned();
@@ -164,17 +170,13 @@ fn finish(ctx: &Context, inv: &args::Invocation, run: &Run) {
     for f in &r.failures {
         eprintln!("{}", report::test_failure_line(&show(f)));
     }
-    let explained = !errors.is_empty() || !r.failures.is_empty();
-    if !run.ok && !explained && !run.tail.is_empty() {
-        eprintln!("{}", report::tail_header(run.tail.len()));
-        run.tail.iter().for_each(|l| eprintln!("{}", show(l)));
-    }
+    let explanation = if run.ok { Vec::new() } else { explain(run, &r, &errors, &show) };
     let lines = [
         report::phases_line(&r.phases),
         report::p4_line(r.p4.as_deref()),
         report::top_misses_line(&r.cache),
         report::p5_line(&sync::rewritten_by_build(&ctx.worktree, &ctx.paths.source).unwrap_or_default()),
-        report::p8_line(&missing_ignored(ctx, run, &errors)),
+        report::p8_line(&missing_ignored(ctx, run, &errors, &explanation)),
     ];
     lines.into_iter().flatten().for_each(|l| eprintln!("{l}"));
     let products = if run.ok { publish_products(ctx, inv) } else { None };
@@ -212,16 +214,50 @@ fn clear_cache_over_limit(ctx: &Context) -> Option<String> {
     Some(report::cache_cleared_line(used, &ctx.config.cache_limit, cleared))
 }
 
-/// P8: git-ignored files a failed build looked for, from its errors or, without them, its last lines.
-fn missing_ignored(ctx: &Context, run: &Run, errors: &[&xcresult::Issue]) -> Vec<String> {
+/// What explains a failure beyond the errors already printed, printed and returned: the output of
+/// each failed command no located error accounts for (a build script's plain lines), and the end of
+/// xcodebuild's own output when it stopped before building or nothing else explains the failure.
+/// Xcode's own wrappers ("encountered an error (74)", "Command X failed with a nonzero exit code")
+/// say only that something failed. Lines already on screen are left out.
+fn explain(run: &Run, r: &Results, errors: &[&xcresult::Issue], show: &dyn Fn(&str) -> String) -> Vec<String> {
+    let mut seen: Vec<String> = errors.iter().map(|e| e.message.clone()).collect();
+    let mut shown = Vec::new();
+    let mut print = |header: String, lines: &mut dyn Iterator<Item = &String>, seen: &mut Vec<String>| {
+        let new: Vec<String> = lines.filter(|l| unseen(l, seen)).cloned().collect();
+        let new = &new[new.len().saturating_sub(TAIL)..];
+        if !new.is_empty() {
+            eprintln!("{header}");
+            new.iter().for_each(|l| eprintln!("{}", show(l)));
+            seen.extend(new.iter().cloned());
+            shown.extend(new.iter().cloned());
+        }
+    };
+    for c in &r.unexplained {
+        print(report::failed_command_header(&c.title), &mut c.output.iter(), &mut seen);
+    }
+    // Before building, Xcode records at most a placeholder; after, an empty report can only mean
+    // the bundle could not be read as expected (a renamed field), and the raw output stays the net.
+    let located = errors.iter().any(|e| e.location.is_some());
+    let unread = errors.is_empty() && r.unexplained.is_empty();
+    if r.failures.is_empty() && (!r.built && !located || unread) {
+        print(report::tail_header(run.tail.len(), !r.built), &mut run.tail.iter(), &mut seen);
+    }
+    shown
+}
+
+/// A line not yet on screen: neither inside a shown message nor repeating a message's first line.
+fn unseen(line: &str, seen: &[String]) -> bool {
+    let t = line.trim();
+    !t.is_empty() && !seen.iter().any(|m| m.contains(t) || m.lines().next().is_some_and(|first| t.contains(first.trim())))
+}
+
+/// P8: git-ignored files a failed build looked for, in what the terminal showed of the failure.
+fn missing_ignored(ctx: &Context, run: &Run, errors: &[&xcresult::Issue], explanation: &[String]) -> Vec<String> {
     if run.ok {
         return Vec::new();
     }
-    let texts: Vec<String> = if errors.is_empty() {
-        run.tail.iter().cloned().collect()
-    } else {
-        errors.iter().map(|e| format!("{} {}", e.location.as_deref().unwrap_or_default(), e.message)).collect()
-    };
+    let errors = errors.iter().map(|e| format!("{} {}", e.location.as_deref().unwrap_or_default(), e.message));
+    let texts: Vec<String> = errors.chain(explanation.iter().cloned()).collect();
     let mentioned = project::mentioned_paths(texts.iter().map(String::as_str), &text(&ctx.paths.source), |p| ctx.worktree.join(p).exists());
     ignored::missing_in_slot(&ctx.worktree, &ctx.paths.source, &mentioned)
 }
