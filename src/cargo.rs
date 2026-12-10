@@ -152,7 +152,7 @@ fn finish(ctx: &Context, inv: &Invocation, heard: &Heard, root: &Path, ok: bool,
 }
 
 fn missing_ignored(ctx: &Context, texts: &[String]) -> Vec<String> {
-    let mentioned = project::mentioned_paths(texts.iter().map(String::as_str), &text(&ctx.paths.source));
+    let mentioned = project::mentioned_paths(texts.iter().map(String::as_str), &text(&ctx.paths.source), |p| ctx.worktree.join(p).exists());
     ignored::missing_in_slot(&ctx.worktree, &ctx.paths.source, &mentioned)
 }
 

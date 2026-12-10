@@ -222,7 +222,7 @@ fn missing_ignored(ctx: &Context, run: &Run, errors: &[&xcresult::Issue]) -> Vec
     } else {
         errors.iter().map(|e| format!("{} {}", e.location.as_deref().unwrap_or_default(), e.message)).collect()
     };
-    let mentioned = project::mentioned_paths(texts.iter().map(String::as_str), &text(&ctx.paths.source));
+    let mentioned = project::mentioned_paths(texts.iter().map(String::as_str), &text(&ctx.paths.source), |p| ctx.worktree.join(p).exists());
     ignored::missing_in_slot(&ctx.worktree, &ctx.paths.source, &mentioned)
 }
 
