@@ -189,6 +189,12 @@ pub fn tracks_any(dir: &Path) -> bool {
     git(At::Caller(dir), &["ls-files", "--error-unmatch", "--", "."], None).is_ok()
 }
 
+/// True when the repository at `worktree` ignores `rel` (a path relative to it), directly or
+/// through an ignored parent directory: such a path never reaches the slot unless declared.
+pub fn ignores(worktree: &Path, rel: &str) -> bool {
+    git(At::Caller(worktree), &["check-ignore", "-q", "--", rel], None).is_ok()
+}
+
 /// True when the caller's `dir` is the root of its own checkout (an initialised submodule), not a plain directory.
 pub fn is_own_checkout(dir: &Path) -> bool {
     dir.join(".git").exists() && toplevel(dir).ok() == dir.canonicalize().ok()

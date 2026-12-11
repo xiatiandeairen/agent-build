@@ -100,17 +100,17 @@ agb xcodebuild build -workspace App.xcworkspace -scheme App -destination 'generi
 cargo install --git https://github.com/xiatiandeairen/agent-build --locked agent-build
 ```
 
-也可以在检出目录里运行 `just install`，编好后装到 `~/.local/bin/agb`。
+也可以在检出目录里运行 `just install`，编好后装到 `~/.local/bin/agb`，同一提交的 skill 一起装到 `~/.local/share/agent-build/skill`。`agb --version` 打出它是从哪个提交编的。
 
 ### Agent skill
 
 [`skill/SKILL.md`](skill/SKILL.md) 告诉 agent 什么时候用 `agb xcodebuild` 和 `agb cargo`、怎么读它们的输出。在 Claude Code 里，把它链接到 skills 目录：
 
 ```bash
-ln -s "$PWD/skill" ~/.claude/skills/agent-build    # 在 agent-build 检出目录里运行
+ln -s ~/.local/share/agent-build/skill ~/.claude/skills/agent-build    # 在 `just install` 之后
 ```
 
-skill 只是说明，本身不运行任何东西。
+链接装好的那份而不是检出目录，skill 才始终说的是你在用的这个 agb；用 `cargo install --git` 装的，链接同一提交的 `skill/`。skill 只是说明，本身不运行任何东西。
 
 ## 用法
 

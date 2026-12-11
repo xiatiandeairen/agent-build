@@ -13,7 +13,30 @@ fn outside_a_git_repository_it_refuses_and_creates_nothing() {
     fs::create_dir_all(&dir).expect("mkdir");
     let r = w.build(&dir, &[]);
     assert_eq!(r.code(), 64, "{}", r.all());
-    assert!(r.stderr().contains("inside a git repository"), "{}", r.all());
+    assert!(r.stderr().contains("is not in a git repository"), "{}", r.all());
+    // It says what to do next for both kinds of project that end up outside a repository.
+    assert!(r.stderr().contains("run `xcodebuild` itself"), "{}", r.all());
+    assert!(r.stderr().contains("worktree add --detach"), "{}", r.all());
+    assert!(!w.cache().join("slots").exists());
+}
+
+// A1.4
+#[test]
+fn a_repository_with_no_commit_yet_is_told_to_commit_once_not_that_it_is_enclosed() {
+    let w = World::new("nocommit");
+    let dir = w.path("fresh");
+    write(&dir.join("App/Main.swift"), "let m = 1\n");
+    git(&dir, &["init", "-q"]);
+    for staged in [false, true] {
+        if staged {
+            git(&dir, &["add", "-A"]);
+        }
+        let r = w.build(&dir, &[]);
+        assert_eq!(r.code(), 64, "{}", r.all());
+        assert!(r.stderr().contains("has no commit yet"), "staged={staged}: {}", r.all());
+        assert!(!r.stderr().contains("only encloses"), "staged={staged}: {}", r.all());
+        assert!(r.stderr().contains("run `xcodebuild` itself"), "{}", r.all());
+    }
     assert!(!w.cache().join("slots").exists());
 }
 

@@ -107,6 +107,21 @@ pub fn p5_line(files: &[String]) -> Option<String> {
     })
 }
 
+/// The summary line's tail when a failed build named git-ignored inputs to declare: the same
+/// next step as the P8 block, on the one line agents keep (`tail -1`, `grep 'agb: (ok|failed)'`).
+pub fn next_step(files: &[String]) -> String {
+    if files.is_empty() {
+        return String::new();
+    }
+    format!(
+        " next: list {} git-ignored path{} under ignored_inputs in {} and run again: {}",
+        files.len(),
+        if files.len() == 1 { "" } else { "s" },
+        crate::project::FILE,
+        files.join(", ")
+    )
+}
+
 /// Files a failed build looked for that the worktree has and the slot does not, given as the lines
 /// to append to the project file, ready to paste.
 pub fn p8_line(files: &[String]) -> Option<String> {

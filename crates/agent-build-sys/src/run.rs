@@ -47,6 +47,10 @@ pub fn run(
     _lock: &SlotLock,
     mut on_line: impl FnMut(Stream, &str),
 ) -> io::Result<Ended> {
+    // Spawning in a missing directory fails as NotFound too, which reads as a missing program.
+    if !cwd.is_dir() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, format!("the slot has no directory {} to run it in", cwd.display())));
+    }
     let mut child = Command::new(program)
         .args(args)
         .envs(env.iter().map(|(k, v)| (k, v)))

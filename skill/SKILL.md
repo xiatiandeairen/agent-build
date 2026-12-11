@@ -17,7 +17,7 @@ agb 把当前 worktree 的内容同步进这个项目固定路径的槽（一份
 | cargo 的 build、check、test、bench、run、doc、clippy、rustc | 同上 |
 | 其余：`-list`、`-showBuildSettings`、`-version`、`-exportArchive`、`-create-xcframework`、`-resolvePackageDependencies`、只有 `clean` 的；cargo 的 fmt、add、update、`clippy --fix`、clean、metadata、install 等 | 先打一行 `agb: not a slot build; running as is: ...`，然后在当前目录原样执行，和不加 agb 一样：参数、环境、输出、退出码都是工具自己的 |
 
-本机装了 aq 时，经它排队：`aq run -- agb xcodebuild <参数>`、`aq run -- agb cargo <参数>`（排队和等待按 aq skill）。
+本机装了 aq 时，经它排队：`aq run -- agb xcodebuild <参数>`、`aq run -- agb cargo <参数>`（排队和等待按 agent-quay skill）。
 
 clean 原样执行，清的是 worktree 自己的，不碰槽；编译结果不对时先看错误行，不靠 clean。
 
@@ -52,12 +52,13 @@ xcodebuild、cargo 的完整输出写进日志，终端只有 agb 整理过的�
 | `agb: -workspace <路径> is in the worktree; building the slot's copy ...`（cargo 是 `--manifest-path`） | worktree 里的绝对路径改指向槽里的同一份 | 无需处理 |
 | `agb: RUSTC_WRAPPER cleared: ...` 等 | cargo：环境里设的 rustc wrapper（sccache 等）在槽里不生效，复用只由 Cargo 判断 | 无需处理 |
 | `agb: cache ... exceeded cache_limit ... and was cleared` | xcodebuild：编译缓存超上限，已清空 | 下一次编译会慢一些，自动回填 |
-| `agb: ok\|failed slot=… sync=…s build=…s … errors=… warnings=… log=…` | 汇总，最后一行；中间 xcodebuild 是 `cache hit=… miss=…`，cargo 是 `units fresh=… rebuilt=…`（复用和重编的编译单元数） | 警告只计数，要看内容读结果包或日志 |
+| `agb: ok\|failed slot=… sync=…s build=…s … errors=… warnings=… log=…` | 汇总，最后一行；中间 xcodebuild 是 `cache hit=… miss=…`，cargo 是 `units fresh=… rebuilt=…`（复用和重编的编译单元数）。失败是因为缺被 git 忽略的文件时，末尾还有 ` next: list N git-ignored paths under ignored_inputs in .agents/agent-build/config.yaml and run again: <路径>, ...` | 有 `next:` 就照它把路径加进 `ignored_inputs` 再跑；警告只计数，要看内容读结果包或日志 |
+| `agb: this agb is <提交> but <源码检出> is at <提交> ...` | 装的 agb 比源码检出旧，skill 说的行为它可能还没有 | 告诉用户在 agent-build 仓库里跑 `just install`；这次结果照常用 |
 
 | 退出码 | 意思 | 下一步 |
 | --- | --- | --- |
 | 0 | 编译成功 | 继续 |
-| 64 | agb 的参数写法错（与 xcodebuild 自己的参数错误同码） | 按提示改调用 |
+| 64 | agb 没有开始编译：参数写法错（与 xcodebuild 自己的参数错误同码），或当前目录进不了槽（不在 git 仓库里、仓库还没有提交、目录没被 git 跟踪） | 照 stderr 里 `agb:` 那行做，它说明是哪一种、下一步怎么走（经 aq 时这行在 aq 的 log 里） |
 | 125 | 同步槽失败，这次没有编译 | 把错误行转告用户；常见原因是子模块本机拿不到 |
 | 127 | 找不到 xcodebuild 或 cargo | 告诉用户检查 Xcode 安装和 `xcode-select`，或 Rust 工具链 |
 | 128+N | agb 收到信号 N 被中断，已停掉整组子进程 | 需要就重跑 |
@@ -68,6 +69,7 @@ xcodebuild、cargo 的完整输出写进日志，终端只有 agb 整理过的�
 | 现象 | 怎么办 |
 | --- | --- |
 | 找不到 `agb` | 告诉用户在 agent-build 仓库里跑 `just install` |
+| 行为和这里写的不一样 | `agb --version` 看装的是哪个提交，告诉用户在 agent-build 仓库里跑 `just install` |
 
 ## 给工程提速
 

@@ -5,7 +5,7 @@ use crate::{build, cargo};
 use agent_build_core::config::{self, Config};
 use agent_build_core::report::{self, Outcome};
 use agent_build_core::route::{self, Request, SlotBuild, Tool};
-use agent_build_core::{args, cargo as cargo_args, container, project, slot, switch};
+use agent_build_core::{args, cargo as cargo_args, container, project, refusal, slot, switch};
 use agent_build_sys::lock::{LockError, SlotLock};
 use agent_build_sys::{git, ignored, run as process, signals, sync};
 use std::os::unix::fs::MetadataExt;
@@ -147,17 +147,24 @@ fn prepare(mut request: SlotBuild) -> Result<(Context, SlotBuild), Outcome> {
         eprintln!("{}", report::dropped_line(d));
     }
     let cwd = env::current_dir().map_err(|e| usage(&format!("cannot read the current directory: {e}")))?;
-    let worktree = git::toplevel(&cwd).map_err(|_| usage("run agb inside a git repository"))?;
+    let tool = match &request {
+        SlotBuild::Xcodebuild(_) => Tool::Xcodebuild,
+        SlotBuild::Cargo(_) => Tool::Cargo,
+    }
+    .name();
+    let worktree = git::toplevel(&cwd).map_err(|_| usage(&refusal::not_in_repository_line(&cwd, tool)))?;
     // The repository found from here may only enclose this directory without tracking it; building
-    // then would take that whole repository for the project (a home directory kept in git).
-    if !git::tracks_any(&cwd) {
+    // then would take that whole repository for the project (a home directory kept in git). A
+    // repository whose own root tracks nothing yet is the project itself, not one enclosing it.
+    let at_root = cwd.canonicalize().ok().as_deref() == Some(worktree.as_path());
+    if !at_root && !git::tracks_any(&cwd) {
         return Err(usage(&format!(
             "git does not track any file in {} (the repository at {} only encloses it); run agb in a directory git tracks, or `git add` this one",
             cwd.display(),
             worktree.display()
         )));
     }
-    git::head(&worktree).map_err(|_| usage("the repository has no commit yet"))?;
+    git::head(&worktree).map_err(|_| usage(&refusal::no_commit_line(&worktree, tool)))?;
     let prefix = git::prefix(&cwd).unwrap_or_default();
     let mut dirs = config::dirs(|k| env::var(k).ok()).ok_or_else(|| usage("HOME is not set"))?;
     dirs.cache = slot::as_xcode_prints(&dirs.cache);
@@ -167,6 +174,9 @@ fn prepare(mut request: SlotBuild) -> Result<(Context, SlotBuild), Outcome> {
     let slot_name = slot::slot_name(git::origin(&worktree).as_deref(), &common.to_string_lossy());
     let mut paths = slot::slot_paths(&dirs.cache, &slot_name);
     let output = project::output(&worktree);
+    if let Some(message) = unsynced_project(&request, &cwd, &worktree, &project.ignored_inputs) {
+        return Err(usage(&message));
+    }
     let to_slot = |p: &str| in_slot(p, &cwd, &worktree, &output.dir, &paths.source);
     let moved = match &mut request {
         SlotBuild::Xcodebuild(inv) => {
@@ -188,6 +198,46 @@ fn prepare(mut request: SlotBuild) -> Result<(Context, SlotBuild), Outcome> {
         .ino();
     let me = switch::identity(&worktree.to_string_lossy(), git_inode);
     Ok((Context { worktree, prefix, config, slot_name, paths, output, project, me }, request))
+}
+
+/// A project the arguments name (`--manifest-path`, `-project`, `-workspace`) that git ignores and
+/// `ignored_inputs` does not list: sync never carries it, so the tool would fail in the slot saying
+/// the file does not exist. Named as narrowly as the flag says: the manifest's directory, the
+/// project or workspace itself.
+fn unsynced_project(request: &SlotBuild, cwd: &Path, worktree: &Path, declared: &[String]) -> Option<String> {
+    let record = std::cell::RefCell::new(Vec::<(String, String)>::new());
+    match request {
+        SlotBuild::Cargo(inv) => {
+            cargo_args::relocate(&mut inv.args.clone(), |v| {
+                record.borrow_mut().push(("--manifest-path".into(), v.to_string()));
+                None
+            });
+        }
+        SlotBuild::Xcodebuild(inv) => {
+            let a = &inv.args;
+            for i in 1..a.len() {
+                if a[i - 1] == "-project" || a[i - 1] == "-workspace" {
+                    record.borrow_mut().push((a[i - 1].clone(), a[i].clone()));
+                }
+            }
+        }
+    }
+    let root = worktree.canonicalize().ok()?;
+    for (flag, value) in record.into_inner() {
+        let path = cwd.join(&value);
+        let unit = if flag == "--manifest-path" { path.parent()?.to_path_buf() } else { path };
+        let Ok(real) = unit.canonicalize() else { continue };
+        let Ok(rel) = real.strip_prefix(&root) else { continue };
+        let rel = rel.to_string_lossy().into_owned();
+        if rel.is_empty() || declared.iter().any(|d| Path::new(&rel).starts_with(d)) || !git::ignores(worktree, &rel) {
+            continue;
+        }
+        return Some(format!(
+            "git ignores {rel} ({flag} {value}), so it never reaches the slot; run agb inside that project's own repository, or list it in {}:\nignored_inputs:\n  - {rel}",
+            project::FILE
+        ));
+    }
+    None
 }
 
 /// Where xcodebuild, running in the slot, finds `value`. A path inside the worktree, however it is
