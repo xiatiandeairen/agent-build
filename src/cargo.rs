@@ -7,10 +7,10 @@ use crate::build::{missing_in_slot, text};
 use agent_build_core::args::Action;
 use agent_build_core::cargo::{self as args, Invocation, Kind};
 use agent_build_core::cargo_out::{self as msg, Diagnostic, Message, Stats, Unit};
+use agent_build_core::output;
 use agent_build_core::report::{self, Outcome};
 use agent_build_core::route::Tool;
 use agent_build_core::xcresult::Severity;
-use agent_build_core::{output, slot};
 use agent_build_sys::lock::SlotLock;
 use agent_build_sys::run::{self, Ended, Stream};
 use agent_build_sys::{deliver, sync};
@@ -48,11 +48,17 @@ pub fn run(ctx: &Context, inv: &Invocation, lock: &SlotLock, sync_secs: f64) -> 
         eprintln!("{line}");
     }
     let cwd = ctx.paths.source.join(&ctx.prefix);
-    let root = workspace_root(&program, &env, &cwd, &inv.args).unwrap_or_else(|| cwd.clone());
+    // cargo and what it runs print the slot as the file system spells it: `/private/tmp/…` where
+    // agb spells it `/tmp/…` (`slot::as_xcode_prints`), the link's target when the cache path goes
+    // through a link. Each line is put in agb's spelling as it arrives, so the rewrite to the
+    // worktree and P8 meet a single spelling (A21.4).
+    let spelling = (ctx.paths.source.canonicalize().map(|p| text(&p)).unwrap_or_default(), text(&ctx.paths.source));
+    let root =
+        workspace_root(&program, &env, &cwd, &inv.args).map_or_else(|| cwd.clone(), |r| PathBuf::from(as_agb_spells(&text(&r), &spelling)));
     eprintln!("{}", msg::started_line(&ctx.slot_name, &text(&out.log)));
     let argv = args::command_line(inv);
     let started = Instant::now();
-    let (ended, heard) = listen(ctx, inv, &program, &argv, &env, &cwd, &text(&root), lock);
+    let (ended, heard) = listen(ctx, inv, &program, &argv, &env, &cwd, &text(&root), lock, &spelling);
     let build_secs = started.elapsed().as_secs_f64();
     let outcome = match ended {
         Ok(Ended::Exited(code)) => Outcome::Built(code),
@@ -78,6 +84,7 @@ fn listen(
     cwd: &Path,
     root: &str,
     lock: &SlotLock,
+    spelling: &(String, String),
 ) -> (std::io::Result<Ended>, Heard) {
     let mut log = File::create(&ctx.output.log).ok().map(BufWriter::new);
     let mut write = |t: &str| {
@@ -88,23 +95,26 @@ fn listen(
     write(&format!("$ {program} {}", argv.join(" ")));
     let (src, wt) = (text(&ctx.paths.source), text(&ctx.worktree));
     let mut heard = Heard::default();
-    let ended = run::run(program, argv, env, cwd, lock, |stream, line| match (stream, msg::message(line, root)) {
-        (Stream::Out, Some(Message::Diagnostic(d))) => {
-            write(d.rendered.as_deref().unwrap_or(&d.message));
-            heard.diagnostics.push(d);
-        }
-        (Stream::Out, Some(Message::Unit(u))) => heard.units.push(u),
-        (Stream::Out, Some(Message::Other)) => {}
-        (Stream::Out, None) => {
-            write(line);
-            if inv.kind == Kind::Run {
-                println!("{}", output::to_caller(line, &src, &wt));
+    let ended = run::run(program, argv, env, cwd, lock, |stream, line| {
+        let line = &as_agb_spells(line, spelling);
+        match (stream, msg::message(line, root)) {
+            (Stream::Out, Some(Message::Diagnostic(d))) => {
+                write(d.rendered.as_deref().unwrap_or(&d.message));
+                heard.diagnostics.push(d);
             }
-            heard.plain.push(line.to_string());
-        }
-        (Stream::Err, _) => {
-            write(line);
-            heard.stderr.push(line.to_string());
+            (Stream::Out, Some(Message::Unit(u))) => heard.units.push(u),
+            (Stream::Out, Some(Message::Other)) => {}
+            (Stream::Out, None) => {
+                write(line);
+                if inv.kind == Kind::Run {
+                    println!("{}", output::to_caller(line, &src, &wt));
+                }
+                heard.plain.push(line.to_string());
+            }
+            (Stream::Err, _) => {
+                write(line);
+                heard.stderr.push(line.to_string());
+            }
         }
     });
     (ended, heard)
@@ -143,7 +153,7 @@ fn finish(ctx: &Context, inv: &Invocation, heard: &Heard, root: &Path, ok: bool,
     // Relative paths are read where they were written: rustc's against the workspace root (its
     // working directory), a failed build script's against its package's directory. Other packages'
     // directories are not read, so a word like `assets/data.bin` names only the package that failed.
-    // cargo spells the slot `/private/tmp/…` where agb spells it `/tmp/…`, so real paths are compared.
+    // Compared as the file system resolves them, so `..` and links in a path do not matter.
     let src = fs::canonicalize(&ctx.paths.source).unwrap_or_else(|_| ctx.paths.source.clone());
     let rel = |p: &Path| fs::canonicalize(p).ok()?.strip_prefix(&src).ok().map(text);
     let mut bases = vec![rel(root).unwrap_or_default()];
@@ -194,6 +204,10 @@ fn workspace_root(program: &str, env: &[(String, String)], cwd: &Path, args: &[S
     }
     let out = c.output().ok().filter(|o| o.status.success())?;
     let manifest = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
-    // Spelled like the slot path agb rewrites (`/private/tmp/…` as `/tmp/…`), so paths made from it are rewritten too.
-    manifest.parent().map(slot::as_xcode_prints)
+    manifest.parent().map(Path::to_path_buf)
+}
+
+/// `line` with the slot's real path (`spelling.0`) written the way agb spells the slot (`spelling.1`).
+fn as_agb_spells(line: &str, (real, agb): &(String, String)) -> String {
+    if real.is_empty() || real == agb { line.to_string() } else { output::to_caller(line, real, agb).into_owned() }
 }

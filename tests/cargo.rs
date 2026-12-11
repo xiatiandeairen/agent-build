@@ -274,3 +274,43 @@ fn a_switch_that_clears_nothing_reruns_no_build_script() {
     }
     assert_eq!(fs::metadata(&script).and_then(|m| m.modified()).expect("mtime"), before, "the build script was touched");
 }
+
+/// The sample with a build script in `core` that fails, naming its absolute path, unless the
+/// git-ignored `core/assets/data.bin` is there; the worktree has the file, the slot does not.
+fn needing_ignored(dir: &Path) -> PathBuf {
+    let r = sample(dir);
+    write(&r.join(".gitignore"), "target/\nassets/\n");
+    write(
+        &r.join("core/build.rs"),
+        "fn main() {\n    let p = concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/assets/data.bin\");\n    if !std::path::Path::new(p).exists() {\n        panic!(\"{p} is missing\");\n    }\n    let out = std::path::Path::new(&std::env::var(\"OUT_DIR\").unwrap()).join(\"flavor.rs\");\n    std::fs::write(out, \"pub const FLAVOR: &str = \\\"plain\\\";\\n\").unwrap();\n}\n",
+    );
+    write(&r.join("core/assets/data.bin"), "data");
+    commit_all(&r, "needs an ignored file");
+    r
+}
+
+// A21.4
+#[test]
+fn paths_cargo_prints_into_the_slot_point_at_the_worktree_however_the_cache_is_spelled() {
+    // The test world is under the temporary directory, `/private/var/…` to cargo and `/var/…` to
+    // agb; a cache reached through a link is the link's target to cargo and the link to agb.
+    let w = World::new("cargo-spelling");
+    fs::create_dir_all(w.path("real-cache")).expect("mkdir");
+    std::os::unix::fs::symlink(w.path("real-cache"), w.path("linked-cache")).expect("link");
+    for cache in [None, Some(w.path("linked-cache"))] {
+        let env: Vec<(&'static str, String)> = cache.iter().map(|c| ("XDG_CACHE_HOME", c.display().to_string())).collect();
+        let r = needing_ignored(&w.path(if cache.is_some() { "linked" } else { "tmp" }));
+        let failed = agb(&w, &r, &["build"], &env);
+        assert_ne!(failed.code(), 0, "{}", failed.all());
+        let said = failed.stderr();
+        assert!(said.contains(&format!("{}/core/assets/data.bin is missing", r.display())), "{cache:?}: {}", failed.all());
+        assert!(said.contains(&format!("Compiling sample-core v0.1.0 ({}/core)", r.display())), "{cache:?}: {}", failed.all());
+        assert!(!said.contains("/source/"), "a path into the slot's source: {cache:?}: {}", failed.all());
+        assert!(said.contains("ignored_inputs:\n  - core/assets\n"), "{cache:?}: {}", failed.all());
+        write(&r.join("ffi/src/lib.rs"), "pub fn broken() -> u8 { \"x\" }\n");
+        write(&r.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - core/assets\n");
+        let broken = agb(&w, &r, &["build"], &env);
+        let error = format!("{}/ffi/src/lib.rs:1:25: error: mismatched types", r.display());
+        assert!(broken.stderr().contains(&error), "{cache:?}: {}", broken.all());
+    }
+}
