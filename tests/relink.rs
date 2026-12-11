@@ -114,7 +114,11 @@ fn a_failed_relink_hands_over_no_products() -> TestResult {
     let warm = w.build(&a, &dylib("-")); // makes the slot, so the link's place can be taken
     assert_eq!(warm.code(), 0, "{}", warm.all());
     let root = w.slot_src().parent().expect("slot root").to_path_buf();
-    let slot = slot::slot_paths(root.parent().expect("slots").parent().expect("cache"), &root.file_name().expect("name").to_string_lossy());
+    let slot = slot::slot_paths(
+        root.parent().expect("slots").parent().expect("cache"),
+        std::path::Path::new("/unused"),
+        &root.file_name().expect("name").to_string_lossy(),
+    );
     write(&slot.out_link(&a.to_string_lossy()), "in the way\n");
     let run = w.build(&a, &dylib("built in a"));
     assert!(run.stderr().contains("agb: cannot copy the products"), "{}", run.all());

@@ -89,7 +89,7 @@ pub struct CacheStats {
 /// `...CacheHits` / `...CacheMisses`); misses per target from the tasks carrying a cache-miss notice.
 pub fn cache(log: &Json) -> CacheStats {
     let mut stats = CacheStats::default();
-    for a in log.get("attachments").items() {
+    for a in actions(log).into_iter().flat_map(|action| action.get("attachments").items()) {
         if !a.get("uniformTypeIdentifier").str().unwrap_or_default().ends_with("BuildOperationMetrics") {
             continue;
         }
@@ -143,7 +143,7 @@ pub fn p4_targets(build_results: &Json, log: &Json) -> Option<Vec<String>> {
 /// Seconds spent resolving packages, building the dependency graph, planning, and executing.
 pub fn phases(log: &Json) -> Vec<(&'static str, f64)> {
     let mut sums = [("resolve", 0.0), ("graph", 0.0), ("plan", 0.0)];
-    for step in log.get("subsections").items() {
+    for step in tasks(log) {
         let title = step.get("title").str().unwrap_or_default();
         let slot = if title.starts_with("Resolve") || title == "Prepare packages" || title.ends_with("for package preparation") {
             0
@@ -209,8 +209,18 @@ pub fn unexplained_commands(build_results: &Json, log: &Json) -> Vec<FailedComma
 }
 
 /// The build's task sections: the direct subsections of the log's root.
+/// The sections of every action the log records. One action (`build`) makes the log that action;
+/// several (`clean build`) nest one section per action under the log, and Xcode attaches the
+/// cache counters to the action, so reading only the top level would find none.
 fn tasks(log: &Json) -> impl Iterator<Item = &Json> {
-    log.get("subsections").items().iter()
+    actions(log).into_iter().flat_map(|action| action.get("subsections").items())
+}
+
+/// An action is a section that sends Xcode a build request; a log that is not one holds them.
+fn actions(log: &Json) -> Vec<&Json> {
+    let is_action = |s: &Json| s.get("subsections").items().iter().any(|c| c.get("title").str() == Some("Create build request"));
+    let nested: Vec<&Json> = log.get("subsections").items().iter().filter(|s| is_action(s)).collect();
+    if is_action(log) || nested.is_empty() { vec![log] } else { nested }
 }
 
 fn command(task: &Json) -> &str {

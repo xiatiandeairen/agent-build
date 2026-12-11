@@ -1,8 +1,10 @@
 //! `agb xcodebuild <args...>` and `agb cargo <args...>`: run the build tool for any worktree in its
-//! project's fixed build slot, so incremental builds carry over between worktrees.
+//! project's fixed build slot, so incremental builds carry over between worktrees. `agb slots`
+//! lists the slots and removes those no longer wanted.
 mod app;
 mod build;
 mod cargo;
+mod slots;
 mod stamp;
 
 use agent_build_core::report;
@@ -15,5 +17,8 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     stamp::warn_if_behind();
+    if argv.first().map(String::as_str) == Some("slots") {
+        return slots::run(&argv[1..]);
+    }
     ExitCode::from(report::exit_code(app::run(&argv)))
 }

@@ -76,7 +76,13 @@ fn another_worktrees_build_leaves_this_worktrees_output_alone() -> TestResult {
     assert!(line_value(&failed.stderr(), "products").is_none(), "{}", failed.all());
     assert!(o.join("result.xcresult").is_dir() && fs::read_to_string(o.join("build.log"))?.contains("built for a2"));
     assert_eq!(product(&b).as_deref(), Some("b\n"), "this worktree's build changed another worktree's output");
-    assert!(!w.path("xdg-state").exists(), "agb still writes to the XDG state directory");
+    let held: Vec<String> = fs::read_dir(w.path("xdg-state/agent-build/slots"))?
+        .flat_map(|slot| {
+            fs::read_dir(slot.expect("slot").path()).expect("held").map(|e| e.expect("e").file_name().to_string_lossy().into_owned())
+        })
+        .collect();
+    assert!(held.iter().all(|n| n == "lock" || n == "owner"), "the state directory holds only the slot's lock and owner: {held:?}");
+    assert!(!w.path("xdg-state/agent-build/logs").exists(), "agb still writes logs to the XDG state directory");
     Ok(())
 }
 

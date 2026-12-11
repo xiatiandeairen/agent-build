@@ -243,7 +243,7 @@ flowchart LR
 
 - Each project gets one build slot at a fixed path: a git clone plus a persistent DerivedData for each workspace, project or package you build (or Cargo `target/`), as Xcode itself keeps them. Because the paths never change, the incremental build carries over from one worktree to the next, and building an app and then one of its packages on its own does not undo either.
 - The slot's compilation cache serves anything already compiled once, such as a branch built earlier.
-- Slots and caches live in `$XDG_CACHE_HOME/agent-build/` (default `~/.cache/agent-build/`) and can be deleted at any time; the next build is just cold again.
+- Slots and caches live in `$XDG_CACHE_HOME/agent-build/` (default `~/.cache/agent-build/`) and can be deleted at any time; the next build is just cold again. Slot locks live in `$XDG_STATE_HOME/agent-build/` so that deleting the cache never lets two builds into one slot.
 - [docs/design.md](docs/design.md) (Chinese) explains the goals, the scope and why each mechanism is the way it is.
 
 ## What agb runs
@@ -295,7 +295,7 @@ Output locations are owned by agb: the flag is dropped with a notice, and everyt
 <details>
 <summary><b>How do I free disk space?</b></summary>
 
-Delete `$XDG_CACHE_HOME/agent-build/` (default `~/.cache/agent-build/`) at any time; the next build of each project is just cold again. Each project's compilation cache is also capped by `cache_limit`.
+`agb slots` lists every slot with its size, how long since a build used it and whether that worktree still exists. `agb slots remove <slot>...` deletes slots no build is holding; the next build of that project is just cold again. Deleting `$XDG_CACHE_HOME/agent-build/` (default `~/.cache/agent-build/`) as a whole also works. Each project's compilation cache is capped by `cache_limit`; raise it in the config if the cache keeps being cleared.
 </details>
 
 ## Contributing

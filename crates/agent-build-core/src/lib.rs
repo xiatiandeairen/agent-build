@@ -14,6 +14,7 @@ pub mod refusal;
 pub mod report;
 pub mod route;
 pub mod slot;
+pub mod slots;
 pub mod status;
 pub mod switch;
 pub mod xcresult;

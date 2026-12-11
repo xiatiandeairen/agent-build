@@ -70,6 +70,7 @@ xcodebuild、cargo 的完整输出写进日志，终端只有 agb 整理过的�
 | --- | --- |
 | 找不到 `agb` | 告诉用户在 agent-build 仓库里跑 `just install` |
 | 行为和这里写的不一样 | `agb --version` 看装的是哪个提交，告诉用户在 agent-build 仓库里跑 `just install` |
+| 磁盘不够，或用户问 agb 占了多少 | `agb slots` 列出每个槽的占用、闲置时间和最后用它的 worktree（已删的标 `(gone)`）；要删哪些交给用户定，定了用 `agb slots remove <槽>...`，不要直接删目录 |
 
 ## 给工程提速
 

@@ -3,7 +3,7 @@
 //! explicit modules off, `testfail` with a failing unit test. Paths are replaced by `@SRC@`.
 //! From small projects in the same Xcode: `notbuilt`, package resolution stopped by a manifest's
 //! `fatalError` (xcodebuild exits 74, no build log); `script`, a build phase that printed a plain
-//! line and exited 1.
+//! line and exited 1. `clean`, `clean build` of SampleApp on an empty cache: one section per action.
 use super::*;
 use crate::json::parse;
 
@@ -18,6 +18,7 @@ fn fixture(name: &str, kind: &str) -> Json {
         ("notbuilt", "build") => include_str!("../../../tests/fixtures/xcresult/notbuilt/build.json"),
         ("script", "build") => include_str!("../../../tests/fixtures/xcresult/script/build.json"),
         ("script", "log") => include_str!("../../../tests/fixtures/xcresult/script/log.json"),
+        ("clean", "log") => include_str!("../../../tests/fixtures/xcresult/clean/log.json"),
         _ => "",
     };
     parse(text).unwrap()
@@ -89,4 +90,14 @@ fn takes_the_output_of_failed_commands_no_located_error_explains() {
     assert!(unexplained_commands(&fixture("notbuilt", "build"), &Json::Null).is_empty(), "nothing ran: no build log");
     assert!(unexplained_commands(&fixture("hits", "build"), &fixture("hits", "log")).is_empty());
     assert!(unexplained_commands(&fixture("p4", "build"), &fixture("p4", "log")).is_empty());
+}
+
+// A7.12
+#[test]
+fn reads_every_action_when_one_run_does_several() {
+    let c = cache(&fixture("clean", "log"));
+    assert_eq!((c.hits, c.misses), (0, 130), "the counters hang under the build action, not the log");
+    assert!(c.misses_by_target.iter().any(|(t, n)| t == "App" && *n > 0), "{:?}", c.misses_by_target);
+    let p = phases(&fixture("clean", "log"));
+    assert!(p.iter().any(|(name, _)| *name == "graph") && p.iter().any(|(name, _)| *name == "plan"), "{p:?}");
 }
