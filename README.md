@@ -251,9 +251,10 @@ flowchart LR
 agb only runs what you ask it to, plus the plumbing to put it in the slot:
 
 - `xcodebuild` or `cargo`, with your arguments, in the slot. For xcodebuild it adds `-derivedDataPath`, `-resultBundlePath` and the `COMPILATION_CACHE_*` build settings that turn on the compilation cache.
-- `git`, on your worktree and the slot only: read-only queries (`rev-parse`, `status`, `ls-files`, `cat-file`, `config --get remote.origin.url`), and in the slot `clone`, `fetch` and `checkout` from your local worktree. Hooks are disabled for these calls.
+- `git`, on your worktree and the slot only: read-only queries (`rev-parse`, `status`, `ls-files`, `cat-file`, `config --get remote.origin.url`), and in the slot `clone`, `fetch` and `checkout` from your local worktree, plus `clean` (not of ignored files) to drop untracked files when the slot moves to another commit. Hooks are disabled for these calls.
 - `xcrun xcresulttool`, read-only, to read the result bundle after an xcodebuild run.
 - `cp`, to copy products out of the slot into `.agents/agent-build/output/`.
+- `xcrun install_name_tool` and `codesign`, only on that copy and only when a product's run paths point into the slot (as SwiftPM gives targets that use a dynamic package): the run paths are pointed at the worktree's copy and each changed file and the bundles holding it are signed again the way it was built, ad hoc or with the same certificate, without a timestamp request.
 
 ## Privacy
 

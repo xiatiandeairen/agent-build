@@ -251,9 +251,10 @@ flowchart LR
 agb 只运行你要它运行的，加上把它放进槽里所需的步骤：
 
 - `xcodebuild` 或 `cargo`，带你的参数，在槽里运行。对 xcodebuild，它会加上 `-derivedDataPath`、`-resultBundlePath` 和打开编译缓存的 `COMPILATION_CACHE_*` 构建设置。
-- `git`，只作用于你的 worktree 和槽：只读查询（`rev-parse`、`status`、`ls-files`、`cat-file`、`config --get remote.origin.url`），以及在槽里从你本地的 worktree `clone`、`fetch`、`checkout`。这些调用都关掉了 hook。
+- `git`，只作用于你的 worktree 和槽：只读查询（`rev-parse`、`status`、`ls-files`、`cat-file`、`config --get remote.origin.url`），以及在槽里从你本地的 worktree `clone`、`fetch`、`checkout`；切到另一个提交时还会用 `clean` 删掉未跟踪的文件（不含被忽略的文件）。这些调用都关掉了 hook。
 - `xcrun xcresulttool`，只读，在 xcodebuild 跑完后读 result bundle。
 - `cp`，把产物从槽里拷到 `.agents/agent-build/output/`。
+- `xcrun install_name_tool` 和 `codesign`，只作用于这份拷贝，且只在产物的 run path 指向槽里时（SwiftPM 给用到动态 package 的 target 就是这样）：把 run path 改指向 worktree 里的拷贝，再把改过的文件和包含它的 bundle 按编出来时的方式重新签名（ad hoc 或同一张证书），不请求时间戳。
 
 ## 隐私
 
