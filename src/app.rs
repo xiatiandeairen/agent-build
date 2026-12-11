@@ -40,9 +40,11 @@ pub fn run(argv: &[String]) -> Outcome {
         Err(o) => return o,
     };
     signals::install();
-    if let Err(e) = fs::create_dir_all(&ctx.paths.root) {
-        eprintln!("agb: cannot create the slot {}: {e}", ctx.paths.root.display());
-        return Outcome::SyncFailed;
+    for dir in [Some(ctx.paths.root.as_path()), ctx.paths.lock.parent()].into_iter().flatten() {
+        if let Err(e) = fs::create_dir_all(dir) {
+            eprintln!("agb: cannot create the slot {}: {e}", dir.display());
+            return Outcome::SyncFailed;
+        }
     }
     let me = format!("pid {}, worktree {}", std::process::id(), ctx.worktree.display());
     let lock = match SlotLock::acquire(&ctx.paths.lock, &ctx.paths.owner, &me, |holder| eprintln!("{}", report::waiting_line(holder))) {
@@ -172,7 +174,7 @@ fn prepare(mut request: SlotBuild) -> Result<(Context, SlotBuild), Outcome> {
     let project = load_yaml(&worktree.join(project::FILE), project::parse)?.unwrap_or_default();
     let common = git::common_dir(&worktree).map_err(|e| usage(&e.to_string()))?;
     let slot_name = slot::slot_name(git::origin(&worktree).as_deref(), &common.to_string_lossy());
-    let mut paths = slot::slot_paths(&dirs.cache, &slot_name);
+    let mut paths = slot::slot_paths(&dirs.cache, &dirs.state, &slot_name);
     let output = project::output(&worktree);
     if let Some(message) = unsynced_project(&request, &cwd, &worktree, &project.ignored_inputs) {
         return Err(usage(&message));

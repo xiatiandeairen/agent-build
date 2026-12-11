@@ -243,7 +243,7 @@ flowchart LR
 
 - 每个项目一个固定路径的编译槽：一份 git clone，加上常驻的 DerivedData（像 Xcode 自己一样，每个 workspace、工程或包一份；Cargo 是 `target/`）。路径不变，增量编译就能从一个 worktree 延续到下一个；先编 App、再单独编它的某个包，也不会互相作废。
 - 槽里的编译缓存提供编过一次的东西，比如以前编过的分支。
-- 槽和缓存放在 `$XDG_CACHE_HOME/agent-build/`（默认 `~/.cache/agent-build/`），随时可以删，下一次编译只是重新变冷。
+- 槽和缓存放在 `$XDG_CACHE_HOME/agent-build/`（默认 `~/.cache/agent-build/`），随时可以删，下一次编译只是重新变冷。槽锁放在 `$XDG_STATE_HOME/agent-build/`，删缓存也不会让两个编译进同一个槽。
 - [docs/design.md](docs/design.md) 讲目标、范围，以及每个机制为什么这样设计。
 
 ## agb 会运行什么
@@ -295,7 +295,7 @@ agb 只在本机运行，不发送遥测，自己不发起任何网络连接；�
 <details>
 <summary><b>怎么释放磁盘空间？</b></summary>
 
-随时删除 `$XDG_CACHE_HOME/agent-build/`（默认 `~/.cache/agent-build/`），每个项目的下一次编译只是重新变冷。每个项目的编译缓存也受 `cache_limit` 限制。
+`agb slots` 列出每个槽的占用、离上次编译多久、最后用它的 worktree 还在不在。`agb slots remove <槽>...` 删掉没有编译在用的槽，这个项目的下一次编译只是重新变冷。整个删除 `$XDG_CACHE_HOME/agent-build/`（默认 `~/.cache/agent-build/`）也可以。每个项目的编译缓存受 `cache_limit` 限制；缓存反复被清时可以在配置里调大。
 </details>
 
 ## 参与开发

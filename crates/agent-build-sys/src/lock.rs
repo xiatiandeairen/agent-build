@@ -30,7 +30,7 @@ impl From<io::Error> for LockError {
 impl SlotLock {
     /// Blocks until the slot is free. `on_wait` is called once, with who holds it, if we have to wait.
     pub fn acquire(lock: &Path, owner: &Path, me: &str, mut on_wait: impl FnMut(&str)) -> Result<SlotLock, LockError> {
-        let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(lock)?;
+        let file = open(lock)?;
         let mut told = false;
         loop {
             if ffi::try_lock_exclusive(file.as_raw_fd())? {
@@ -49,4 +49,18 @@ impl SlotLock {
             std::thread::sleep(Duration::from_millis(200));
         }
     }
+
+    /// The slot's lock if no build holds it, without waiting and without claiming to be its
+    /// owner (`agb slots remove` holds it only while it deletes the slot). Not inherited.
+    pub fn try_acquire(lock: &Path) -> io::Result<Option<SlotLock>> {
+        let file = open(lock)?;
+        Ok(ffi::try_lock_exclusive(file.as_raw_fd())?.then_some(SlotLock { _file: file }))
+    }
+}
+
+fn open(lock: &Path) -> io::Result<File> {
+    if let Some(dir) = lock.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    OpenOptions::new().create(true).truncate(false).read(true).write(true).open(lock)
 }

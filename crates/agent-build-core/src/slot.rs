@@ -39,9 +39,12 @@ pub struct SlotPaths {
     pub compilation_cache: PathBuf,
     /// cargo's target directory. Like DerivedData it has no size limit: deleting it means a cold build.
     pub target: PathBuf,
-    /// Held with flock for the whole run; the kernel releases it when the last process holding it exits.
+    /// Held with flock for the whole run; the kernel releases it when the last process holding it
+    /// exits. It lives outside `root`: deleting the slot (the cache is deletable) must not delete
+    /// the lock a running build holds, or the next run would lock a new file and build beside it.
     pub lock: PathBuf,
-    /// Who holds the lock, for the waiting message.
+    /// Who holds the lock, for the waiting message; rewritten on every lock, so its time is when
+    /// the slot was last used (`agb slots`).
     pub owner: PathBuf,
     /// The ignored inputs the last run mirrored, so paths no longer declared are removed.
     pub ignored_record: PathBuf,
@@ -54,20 +57,26 @@ pub struct SlotPaths {
     pub products_for: PathBuf,
 }
 
-pub fn slot_paths(cache_dir: &Path, name: &str) -> SlotPaths {
+pub fn slot_paths(cache_dir: &Path, state_dir: &Path, name: &str) -> SlotPaths {
     let root = cache_dir.join("slots").join(name);
+    let held = held_dir(state_dir, name);
     SlotPaths {
         source: root.join("source"),
         derived_data: root.join("DerivedData"),
         compilation_cache: root.join("CompilationCache"),
         target: root.join("target"),
-        lock: root.join("lock"),
-        owner: root.join("owner"),
+        lock: held.join("lock"),
+        owner: held.join("owner"),
         ignored_record: root.join("ignored_inputs"),
         synced_for: root.join("synced_for"),
         products_for: root.join("products_for"),
         root,
     }
+}
+
+/// Where a slot's lock and owner live, under the state directory.
+pub fn held_dir(state_dir: &Path, name: &str) -> PathBuf {
+    state_dir.join("slots").join(name)
 }
 
 impl SlotPaths {
@@ -127,7 +136,7 @@ mod tests {
     // A13.1
     #[test]
     fn each_container_has_its_own_derived_data_in_the_slot() {
-        let s = slot_paths(Path::new("/c/agent-build"), "app-1a2b3c4d");
+        let s = slot_paths(Path::new("/c/agent-build"), Path::new("/s"), "app-1a2b3c4d");
         let ws = s.clone().for_container("ios/App.xcworkspace");
         let pkg = s.clone().for_container("ios/Packages/Core");
         let root = s.clone().for_container("");
@@ -145,7 +154,7 @@ mod tests {
     // A29.1
     #[test]
     fn the_out_link_is_per_worktree_stable_and_shorter_than_the_products_path() {
-        let s = slot_paths(Path::new("/Users/me/.cache/agent-build"), "m-1a2b3c4d").for_container("");
+        let s = slot_paths(Path::new("/Users/me/.cache/agent-build"), Path::new("/s"), "m-1a2b3c4d").for_container("");
         let a = s.out_link("/w/app-fix");
         assert_eq!(a, s.out_link("/w/app-fix"));
         assert_ne!(a, s.out_link("/w/app-feature"));
@@ -158,11 +167,13 @@ mod tests {
     #[test]
     fn each_project_has_its_own_lock() {
         let c = Path::new("/c");
-        let a = slot_paths(c, &slot_name(Some("u:a/one.git"), "/g"));
-        let b = slot_paths(c, &slot_name(Some("u:a/two.git"), "/g"));
+        let a = slot_paths(c, Path::new("/s"), &slot_name(Some("u:a/one.git"), "/g"));
+        let b = slot_paths(c, Path::new("/s"), &slot_name(Some("u:a/two.git"), "/g"));
         assert_ne!(a.lock, b.lock);
-        assert_eq!(a.lock, slot_paths(c, &slot_name(Some("u:a/one.git"), "/other")).lock);
+        assert_eq!(a.lock, slot_paths(c, Path::new("/s"), &slot_name(Some("u:a/one.git"), "/other")).lock);
         assert!(a.source.starts_with(&a.root) && a.derived_data.starts_with(&a.root) && a.target.starts_with(&a.root));
+        assert!(!a.lock.starts_with(&a.root) && !a.owner.starts_with(&a.root), "deleting the slot leaves its lock");
+        assert!(a.lock.starts_with(Path::new("/s")) && a.owner.starts_with(Path::new("/s")));
     }
 
     // A7.5

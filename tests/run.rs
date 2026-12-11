@@ -49,6 +49,22 @@ fn builds_of_one_project_take_turns_and_say_whom_they_wait_for() {
     assert!(mtime(&w.path("b-started")) >= mtime(&w.path("a-done")), "the second build started before the first ended");
 }
 
+// A5.3
+#[test]
+fn deleting_the_cache_while_a_build_runs_does_not_let_the_next_build_in() {
+    let w = World::new("rm-cache");
+    let a = repo(&w.path("app"));
+    let first = w.spawn(&a, &fake(&w, "a", "3"));
+    wait_for(&w.path("a-started"));
+    fs::remove_dir_all(w.cache()).expect("delete the cache, as the docs allow at any time");
+    let second = w.build(&a, &fake(&w, "b", "0"));
+    let first_pid = first.id();
+    let _ = finish(first); // its slot is gone under it: failing is fine, building beside it is not
+    assert_eq!(second.code(), 0, "{}", second.all());
+    assert!(second.stderr().contains(&format!("waiting for the slot: pid {first_pid}")), "{}", second.all());
+    assert!(mtime(&w.path("b-started")) >= mtime(&w.path("a-done")), "the next build ran beside the one whose slot was deleted");
+}
+
 // A5
 #[test]
 fn different_projects_do_not_wait_for_each_other() {
