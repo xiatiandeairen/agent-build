@@ -191,3 +191,23 @@ fn collect(root: &Path, dir: &Path, out: &mut BTreeMap<String, (Vec<u8>, bool)>)
 pub fn mtimes(dir: &Path, files: &[&str]) -> Vec<std::time::SystemTime> {
     files.iter().map(|f| fs::metadata(dir.join(f)).and_then(|m| m.modified()).expect("mtime")).collect()
 }
+
+/// Cargo and rustup find their toolchains under the real HOME, which the tests replace.
+pub fn toolchain_env() -> Vec<(&'static str, String)> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let or = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| format!("{home}/{d}"));
+    vec![("CARGO_HOME", or("CARGO_HOME", ".cargo")), ("RUSTUP_HOME", or("RUSTUP_HOME", ".rustup")), ("CARGO_NET_OFFLINE", "true".into())]
+}
+
+fn toolchain_with(extra: &[(&'static str, String)]) -> Vec<(&'static str, String)> {
+    let mut v = toolchain_env();
+    v.extend(extra.iter().cloned());
+    v
+}
+
+/// `agb cargo <args>` in `cwd`, with the caller's toolchain.
+pub fn cargo(w: &World, cwd: &Path, args: &[&str], extra: &[(&'static str, String)]) -> Run {
+    let mut full = vec!["cargo"];
+    full.extend_from_slice(args);
+    w.run(cwd, &full, &toolchain_with(extra))
+}

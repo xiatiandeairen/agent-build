@@ -174,6 +174,24 @@ pub fn own_errors(stderr: &[String]) -> Vec<String> {
     out
 }
 
+/// The directories of the packages whose build script failed, as cargo names them in
+/// "failed to run custom build command for `bs v0.1.0 (/slot/source/rs/bs)`". A build script runs
+/// in its package's directory, so the paths it writes relative are relative to that.
+pub fn build_script_dirs(lines: &[String]) -> Vec<String> {
+    const FAILED: &str = "failed to run custom build command for `";
+    let mut out: Vec<String> = Vec::new();
+    for line in lines {
+        let Some(at) = line.find(FAILED) else { continue };
+        let unit = line[at + FAILED.len()..].trim_end().trim_end_matches('`');
+        if let Some(dir) = unit.strip_suffix(')').and_then(|u| u.rsplit_once(" (")).map(|(_, d)| d) {
+            if !out.iter().any(|d| d == dir) {
+                out.push(dir.to_string());
+            }
+        }
+    }
+    out
+}
+
 pub struct Summary<'a> {
     pub ok: bool,
     pub slot: &'a str,

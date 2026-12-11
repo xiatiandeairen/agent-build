@@ -86,3 +86,19 @@ fn keeps_cargos_own_errors_that_no_diagnostic_explains() {
     assert!(!own.iter().any(|l| l.contains("could not compile") || l.contains("Compiling") || l.starts_with("warning:")), "{own:#?}");
     assert!(own_errors(&["error: could not compile `a` (lib) due to 1 previous error".to_string()]).is_empty());
 }
+
+// A11.7
+#[test]
+fn a_failed_build_scripts_package_directory_is_read_from_cargos_error() {
+    let lines: Vec<String> = [
+        "   Compiling d1 v0.1.0 (/s/src/rs/d1)",
+        "error: failed to run custom build command for `bs v0.1.0 (/s/src/rs/bs)`",
+        "  assets/data.bin missing",
+        "error: failed to run custom build command for `my pkg v0.1.0 (/s/src/rs/my pkg)`",
+        "error: failed to run custom build command for `bs v0.1.0 (/s/src/rs/bs)`",
+        "error: failed to run custom build command for `odd`",
+    ]
+    .map(String::from)
+    .to_vec();
+    assert_eq!(build_script_dirs(&lines), ["/s/src/rs/bs", "/s/src/rs/my pkg"], "only failed build scripts, each once");
+}

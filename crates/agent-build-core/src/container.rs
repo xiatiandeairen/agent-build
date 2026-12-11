@@ -21,6 +21,21 @@ pub fn key(args: &[String], prefix: &str, slot_src: &str) -> String {
     }
 }
 
+/// The directory a container's own build steps run in, relative to the repository root ("" for the
+/// root): a project's or workspace's directory, or the container itself when it is a directory.
+/// Xcode runs script phases there, so the paths they write relative are relative to it. None for
+/// a container outside the repository.
+pub fn dir(key: &str) -> Option<String> {
+    if key.starts_with('/') {
+        return None;
+    }
+    let file = key.rsplit('/').next().unwrap_or(key);
+    if file.ends_with(".xcodeproj") || file.ends_with(".xcworkspace") {
+        return Some(key.rsplit_once('/').map_or("", |(d, _)| d).to_string());
+    }
+    Some(key.to_string())
+}
+
 /// `a/./b/../c/` → `a/c`; no leading or trailing slash. `..` above the root is dropped.
 fn normalize(path: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();
@@ -60,5 +75,15 @@ mod tests {
         assert_eq!(key(&v(&["-workspace", "/elsewhere/X.xcworkspace"]), "", src), "/elsewhere/X.xcworkspace");
         assert_eq!(key(&v(&["-workspace", "/c/slots/app-1/source-old/X.xcworkspace"]), "", src), "/c/slots/app-1/source-old/X.xcworkspace");
         assert_eq!(key(&v(&["-scheme", "-workspace"]), "", src), "", "a flag's value is not taken past the end");
+    }
+
+    // A11.8
+    #[test]
+    fn a_containers_build_steps_run_in_its_directory() {
+        assert_eq!(dir("xc/App.xcodeproj").as_deref(), Some("xc"));
+        assert_eq!(dir("App.xcworkspace").as_deref(), Some(""));
+        assert_eq!(dir("ios/Packages/Core").as_deref(), Some("ios/Packages/Core"), "no container named: the directory");
+        assert_eq!(dir("").as_deref(), Some(""));
+        assert_eq!(dir("/elsewhere/X.xcworkspace"), None);
     }
 }
