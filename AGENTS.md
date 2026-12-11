@@ -1,6 +1,6 @@
 # agent-build
 
-`agb` 让任意 worktree 里的 `xcodebuild` 和 `cargo` 都在每个项目固定的一个构建槽里编译，增量编译和编译缓存在 worktree 之间延续。权威文档：[docs/design.md](docs/design.md)（目标、范围、取舍优先级、决策）、[docs/cases.md](docs/cases.md)（行为清单）、[skill/SKILL.md](skill/SKILL.md)（给外部 agent 的用法）；介绍和安装见 [README.md](README.md)。
+`agb` 让任意 worktree 里的 `xcodebuild` 和 `cargo` 都在每个项目固定的一个构建槽里编译，增量编译和编译缓存在 worktree 之间延续。权威文档：[docs/design.md](docs/design.md)（目标、职责边界、取舍、依据、局限；只写意图，实现以代码为准）、[docs/cases.md](docs/cases.md)（行为清单）、[skill/SKILL.md](skill/SKILL.md)（给外部 agent 的用法）；介绍和安装见 [README.md](README.md)。
 
 ## 完成标准
 
@@ -18,15 +18,15 @@
 ## 先问人
 
 - 改项目文件 `.agents/agent-build/config.yaml` 的键或含义：各项目把它提交在自己的仓库里。
-- 改构建槽的存储结构（design.md「存储结构」）：升级后每个已有的槽、每个容器都要冷编一次，见 D11。
+- 改构建槽的存储结构（槽目录下放什么、放在哪）：升级后每个已有的槽、每个容器都要冷编一次，见 design.md §3.8、D11。
 
 ## 做什么读什么
 
 | 任务 | 读 |
 | --- | --- |
-| 判断一个问题该不该 agb 修，或在两种做法之间选 | design.md「目标、范围与前提」「取舍优先级与总览」 |
-| 改某个机制，或想知道某条规则为什么这样定 | design.md「关键决策」「一次运行的流程与各机制」 |
-| 改 `agb cargo` | design.md「Cargo（agb cargo）」 |
+| 判断一个问题该不该 agb 修，或在两种做法之间选 | design.md §1.2 范围（职责边界的唯一出处）、§2 设计取舍 |
+| 改某个机制，或想知道某条规则为什么这样定 | design.md §1.4 不变量、§2 的决策表、§3 机制的依据 |
+| 改 `agb cargo` | design.md §3.7 cargo |
 | 加或改用例 | docs/cases.md |
 | 改命令、输出或退出码 | skill/SKILL.md |
 | 给项目提编译提速建议 | skill/speed.md |
