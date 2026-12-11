@@ -7,7 +7,7 @@ use agent_build_core::json::{self, Json};
 use agent_build_core::report::{self, Outcome, Summary};
 use agent_build_core::route::{SlotBuild, Tool};
 use agent_build_core::xcresult::{self, Severity};
-use agent_build_core::{config, output, project};
+use agent_build_core::{config, container, output, project};
 use agent_build_sys::lock::SlotLock;
 use agent_build_sys::run::{self, Ended};
 use agent_build_sys::{cache, deliver, git, ignored, sync, xcresult as tool};
@@ -176,7 +176,7 @@ fn finish(ctx: &Context, inv: &args::Invocation, run: &Run) {
         report::p4_line(r.p4.as_deref()),
         report::top_misses_line(&r.cache),
         report::p5_line(&sync::rewritten_by_build(&ctx.worktree, &ctx.paths.source).unwrap_or_default()),
-        report::p8_line(&missing_ignored(ctx, run, &errors, &explanation, &r.issues)),
+        report::p8_line(&missing_ignored(ctx, inv, run, &errors, &explanation, &r.issues)),
     ];
     lines.into_iter().flatten().for_each(|l| eprintln!("{l}"));
     let products = if run.ok { publish_products(ctx, inv) } else { None };
@@ -258,6 +258,7 @@ fn unseen(line: &str, seen: &[String]) -> bool {
 /// about anything else names nothing.
 fn missing_ignored(
     ctx: &Context,
+    inv: &args::Invocation,
     run: &Run,
     errors: &[&xcresult::Issue],
     explanation: &[String],
@@ -269,15 +270,24 @@ fn missing_ignored(
     let said = |i: &xcresult::Issue| format!("{} {}", i.location.as_deref().unwrap_or_default(), i.message);
     let warnings = issues.iter().filter(|i| i.severity == Severity::Warning);
     let texts: Vec<String> = errors.iter().map(|e| said(e)).chain(explanation.iter().cloned()).chain(warnings.map(said)).collect();
-    missing_in_slot(ctx, &texts)
+    // Relative paths are read where they may have been written: script phases run in the project's
+    // directory; SwiftPM words a target's path against its package's directory without saying which
+    // package; anything else against the root.
+    let container = container::key(&inv.args, &ctx.prefix, &text(&ctx.paths.source));
+    let mut bases: Vec<String> = Vec::new();
+    for b in [String::new()].into_iter().chain(container::dir(&container)).chain(git::manifest_dirs(&ctx.worktree).unwrap_or_default()) {
+        if !bases.contains(&b) {
+            bases.push(b);
+        }
+    }
+    missing_in_slot(ctx, &texts, &bases)
 }
 
 /// The git-ignored files these failure texts mention that the worktree has and the slot lacks.
-/// Relative paths are read against the root and every package directory (P8).
-pub fn missing_in_slot(ctx: &Context, texts: &[String]) -> Vec<String> {
-    let bases: Vec<String> = std::iter::once(String::new()).chain(git::manifest_dirs(&ctx.worktree).unwrap_or_default()).collect();
+/// Relative paths are read against each of `bases`, the directories the tool worked in (P8).
+pub fn missing_in_slot(ctx: &Context, texts: &[String], bases: &[String]) -> Vec<String> {
     let mentioned =
-        project::mentioned_paths(texts.iter().map(String::as_str), &text(&ctx.paths.source), &bases, |p| ctx.worktree.join(p).exists());
+        project::mentioned_paths(texts.iter().map(String::as_str), &text(&ctx.paths.source), bases, |p| ctx.worktree.join(p).exists());
     ignored::missing_in_slot(&ctx.worktree, &ctx.paths.source, &mentioned)
 }
 

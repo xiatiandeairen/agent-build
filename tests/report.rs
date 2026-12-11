@@ -175,3 +175,27 @@ fn a_path_written_relative_to_a_package_is_named_from_the_root() {
     assert!(r.stderr().contains("invalid custom path 'Sources/Gen'"), "{}", r.all());
     assert!(r.stderr().contains("ignored_inputs:\n  - Mod/Bridge/Sources/Gen\n"), "{}", r.all());
 }
+
+// A11.8
+#[test]
+fn a_run_script_path_is_read_against_its_projects_directory() {
+    let w = World::new("report-project-relative");
+    let a = repo(&w.path("app"));
+    // The project sits in a directory with no package manifest; a package elsewhere has the same ignored path.
+    write(&a.join("xc/App.xcodeproj/project.pbxproj"), "// project\n");
+    write(&a.join("Pkg/Package.swift"), "// swift-tools-version:5.9\n");
+    write(&a.join(".gitignore"), "*.generated\nGen/\n");
+    commit_all(&a, "a project in a subdirectory and a package");
+    write(&a.join("xc/Gen/flag"), "1");
+    write(&a.join("Pkg/Gen/flag"), "1");
+    let raw = w.path("raw.log");
+    write(&raw, "error: Gen/flag missing; run make-gen.sh first\n");
+    let env = [bundle("notbuilt"), ("FAKE_EXIT", "65".to_string()), ("FAKE_OUTPUT", raw.to_string_lossy().into_owned())];
+    let args = ["xcodebuild", "build", "-project", "xc/App.xcodeproj", "-scheme", "App"];
+    let r = w.run(&a, &args, &env);
+    assert!(r.stderr().contains("ignored_inputs:\n") && r.stderr().contains("\n  - xc/Gen\n"), "{}", r.all());
+
+    write(&a.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - xc/Gen\n");
+    let declared = w.run(&a, &args, &env);
+    assert!(!declared.stderr().contains("  - xc/Gen\n"), "declared, it is in the slot: {}", declared.all());
+}

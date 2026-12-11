@@ -14,7 +14,7 @@ use agent_build_core::{output, slot};
 use agent_build_sys::lock::SlotLock;
 use agent_build_sys::run::{self, Ended, Stream};
 use agent_build_sys::{deliver, sync};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -140,7 +140,19 @@ fn finish(ctx: &Context, inv: &Invocation, heard: &Heard, root: &Path, ok: bool,
     let said = |d: &Diagnostic| format!("{} {}", d.location.as_deref().unwrap_or_default(), d.rendered.as_deref().unwrap_or(&d.message));
     let warnings = heard.diagnostics.iter().filter(|d| !d.error);
     let texts: Vec<String> = errors.iter().map(|e| said(e)).chain(explanation.iter().cloned()).chain(warnings.map(said)).collect();
-    let missing = if ok { Vec::new() } else { missing_in_slot(ctx, &texts) };
+    // Relative paths are read where they were written: rustc's against the workspace root (its
+    // working directory), a failed build script's against its package's directory. Other packages'
+    // directories are not read, so a word like `assets/data.bin` names only the package that failed.
+    // cargo spells the slot `/private/tmp/…` where agb spells it `/tmp/…`, so real paths are compared.
+    let src = fs::canonicalize(&ctx.paths.source).unwrap_or_else(|_| ctx.paths.source.clone());
+    let rel = |p: &Path| fs::canonicalize(p).ok()?.strip_prefix(&src).ok().map(text);
+    let mut bases = vec![rel(root).unwrap_or_default()];
+    for dir in msg::build_script_dirs(&explanation).iter().filter_map(|d| rel(Path::new(d))) {
+        if !bases.contains(&dir) {
+            bases.push(dir);
+        }
+    }
+    let missing = if ok { Vec::new() } else { missing_in_slot(ctx, &texts, &bases) };
     let lines = [
         msg::rebuilt_line(&stats),
         report::p5_line(&sync::rewritten_by_build(&ctx.worktree, &ctx.paths.source).unwrap_or_default()),

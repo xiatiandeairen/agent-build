@@ -184,7 +184,9 @@ pub fn mentioned_paths<'a>(
         words.push_str(rest);
         for word in words.split(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '`' | '(' | ')' | ',' | ';')) {
             let word = word.split(':').next().unwrap_or_default().trim_end_matches(['.', '/']);
-            if word.contains('/') && !word.starts_with(['/', '.', '-', '~', '$', '@']) {
+            // `./x` and `../x` are relative too (a build script's `./assets/data.bin`); other dot words are not paths.
+            let dotted = word.starts_with('.') && !word.starts_with("./") && !word.starts_with("../");
+            if word.contains('/') && !dotted && !word.starts_with(['/', '-', '~', '$', '@']) {
                 let under = |base: &String| if base.is_empty() { word.to_string() } else { format!("{base}/{word}") };
                 bases.iter().map(under).filter(|p| exists(p)).for_each(|p| add(&p));
             }
@@ -295,5 +297,10 @@ mod tests {
             mentioned_paths(swiftpm.into_iter(), "/s/src", &root, in_pkg).iter().all(|p| p == "Sources/Top"),
             "the root alone misses them"
         );
+        // `./` and `../` words are relative too, as a build script writes them; other dot words are not.
+        let pkg = ["rs/bs".to_string()];
+        let dotted = |p: &str| ["rs/bs/./assets/data.bin", "rs/bs/../shared/blob.bin", "rs/bs/.build/x/y"].contains(&p);
+        let script = ["./assets/data.bin missing: run ./gen.sh first", "../shared/blob.bin missing", "see .build/x/y"];
+        assert_eq!(mentioned_paths(script.into_iter(), "/s/src", &pkg, dotted), ["rs/bs/./assets/data.bin", "rs/bs/../shared/blob.bin"]);
     }
 }
