@@ -1,5 +1,5 @@
 ---
-name: agb
+name: agent-build
 description: agb 在固定的构建槽里编译 Xcode 工程和 Rust 项目：在 worktree 里跑任何 xcodebuild 或 cargo 命令时使用，写成 `agb xcodebuild ...`、`agb cargo ...` 代替直接调用，会编译的进槽，其余原样执行；编译慢、缓存命中低、要给工程提速时也用。
 ---
 

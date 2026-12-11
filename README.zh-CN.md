@@ -107,7 +107,7 @@ cargo install --git https://github.com/xiatiandeairen/agent-build --locked agent
 [`skill/SKILL.md`](skill/SKILL.md) 告诉 agent 什么时候用 `agb xcodebuild` 和 `agb cargo`、怎么读它们的输出。在 Claude Code 里，把它链接到 skills 目录：
 
 ```bash
-ln -s "$PWD/skill" ~/.claude/skills/agb    # 在 agent-build 检出目录里运行
+ln -s "$PWD/skill" ~/.claude/skills/agent-build    # 在 agent-build 检出目录里运行
 ```
 
 skill 只是说明，本身不运行任何东西。
