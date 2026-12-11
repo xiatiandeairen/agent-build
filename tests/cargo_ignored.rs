@@ -89,6 +89,11 @@ fn files_rustc_could_not_read_are_named_all_at_once() {
     assert_eq!(first.code(), 101, "{}", first.all());
     dirs.sort();
     assert_eq!(named(&first.stderr()), dirs, "{}", first.all());
+    // The same next step is on the summary line, the one line `tail -1` keeps.
+    let last = first.stderr().lines().last().unwrap_or_default().to_string();
+    assert!(last.starts_with("agb: failed ") && last.contains(" next: list 8 git-ignored paths under ignored_inputs"), "{last}");
+    assert!(dirs.iter().all(|d| last.contains(d.as_str())), "{last}");
+    assert!(!plain.stderr().contains(" next: "), "a plain compile error has no next step: {}", plain.all());
 
     let declared: String = dirs.iter().map(|d| format!("  - {d}\n")).collect();
     write(&repo.join(".agents/agent-build/config.yaml"), &format!("ignored_inputs:\n{declared}"));
@@ -139,4 +144,31 @@ fn a_build_scripts_relative_path_names_only_its_own_package() {
     write(&repo.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - rust/bs/assets\n  - rust/dot/assets\n  - rust/shared\n");
     let declared = agb(&w, &r, &["build", "-p", "bs", "-p", "dot"], &[]);
     assert_eq!(declared.code(), 0, "declared, it builds: {}", declared.all());
+}
+
+// A1.10
+#[test]
+fn a_manifest_path_into_an_ignored_directory_is_refused_before_the_slot_naming_that_directory() {
+    let w = World::new("cargo-ignored-manifest");
+    let r = repo(&w.path("repo"));
+    write(&r.join(".gitignore"), "tasks/\n/.work/\n");
+    commit_all(&r, "ignore");
+    for dir in ["tasks/ign", ".work/tasks/x/ign"] {
+        write(&r.join(dir).join("Cargo.toml"), "[package]\nname = \"ign\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n");
+        write(&r.join(dir).join("src/main.rs"), "fn main() {}\n");
+        let manifest = format!("{dir}/Cargo.toml");
+        let run = agb(&w, &r, &["build", "--manifest-path", &manifest], &[]);
+        assert_eq!(run.code(), 64, "{}", run.all());
+        assert!(
+            run.stderr().contains(&format!("ignored_inputs:\n  - {dir}\n")) || run.stderr().ends_with(&format!("  - {dir}")),
+            "{}",
+            run.all()
+        );
+        assert!(!w.cache().join("slots").exists(), "refused before any slot: {}", run.all());
+        assert!(!r.join(".agents/agent-build/output").exists(), "nothing written to the worktree");
+    }
+    // Declared, the same command builds in the slot.
+    write(&r.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - tasks/ign\n");
+    let ok = agb(&w, &r, &["build", "--manifest-path", "tasks/ign/Cargo.toml"], &[]);
+    assert_eq!(ok.code(), 0, "{}", ok.all());
 }

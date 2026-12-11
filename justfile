@@ -28,6 +28,13 @@ cases:
 smoke:
     scripts/smoke.sh
 
-# Install to ~/.local/bin/agb
+# Install the program to ~/.local/bin/agb and its skill to ~/.local/share/agent-build/skill, from
+# the same commit: agents read the skill, so it must describe the agb they run. Point
+# ~/.claude/skills/agent-build at the installed skill, not at the checkout.
 install:
     cargo install --path . --root ~/.local --locked --force
+    mkdir -p ~/.local/share/agent-build
+    rm -rf ~/.local/share/agent-build/skill.new
+    cp -R skill ~/.local/share/agent-build/skill.new
+    rm -rf ~/.local/share/agent-build/skill
+    mv ~/.local/share/agent-build/skill.new ~/.local/share/agent-build/skill

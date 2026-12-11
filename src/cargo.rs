@@ -174,7 +174,7 @@ fn finish(ctx: &Context, inv: &Invocation, heard: &Heard, root: &Path, ok: bool,
     let log = text(&ctx.output.log);
     let warnings = heard.diagnostics.len() - errors.len();
     let s = msg::Summary { ok, slot: &ctx.slot_name, sync_secs, build_secs, stats: &stats, errors: errors.len(), warnings, log: &log };
-    eprintln!("{}", msg::summary_line(&s));
+    eprintln!("{}{}", msg::summary_line(&s), report::next_step(&missing));
 }
 
 /// The worktree's copy of this build's products, made under the slot lock.

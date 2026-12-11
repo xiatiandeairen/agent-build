@@ -171,12 +171,13 @@ fn finish(ctx: &Context, inv: &args::Invocation, run: &Run) {
         eprintln!("{}", report::test_failure_line(&show(f)));
     }
     let explanation = if run.ok { Vec::new() } else { explain(run, &r, &errors, &show) };
+    let missing = missing_ignored(ctx, inv, run, &errors, &explanation, &r.issues);
     let lines = [
         report::phases_line(&r.phases),
         report::p4_line(r.p4.as_deref()),
         report::top_misses_line(&r.cache),
         report::p5_line(&sync::rewritten_by_build(&ctx.worktree, &ctx.paths.source).unwrap_or_default()),
-        report::p8_line(&missing_ignored(ctx, inv, run, &errors, &explanation, &r.issues)),
+        report::p8_line(&missing),
     ];
     lines.into_iter().flatten().for_each(|l| eprintln!("{l}"));
     let products = if run.ok { publish_products(ctx, inv) } else { None };
@@ -198,7 +199,7 @@ fn finish(ctx: &Context, inv: &args::Invocation, run: &Run) {
         warnings,
         log: run.log,
     };
-    eprintln!("{}", report::summary_line(&summary));
+    eprintln!("{}{}", report::summary_line(&summary), report::next_step(&missing));
 }
 
 /// Xcode does not enforce COMPILATION_CACHE_LIMIT_SIZE, so the project's cache is cleared once a
