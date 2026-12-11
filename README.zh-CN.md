@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/logo.svg" width="112" alt="agent-build logo">
+<img src="assets/logo.svg" width="112" alt="agent-build logo">
 
 # agent-build
 
@@ -23,7 +23,7 @@
 
 <br>
 
-![agb 在一个 worktree 里冷编译样例 App，换到新 worktree 不到 2 秒编完，两条计时进度条并排对比](docs/demo/demo.gif)
+![agb 在一个 worktree 里冷编译样例 App，换到新 worktree 不到 2 秒编完，两条计时进度条并排对比](assets/demo.gif)
 
 <sub>`tests/fixtures/SampleApp` 上真实的 `xcodebuild`，剪掉了空等。用 [demo-reel](https://github.com/xiatiandeairen/demo-reel) 录制（`examples/agent-build`）。</sub>
 
