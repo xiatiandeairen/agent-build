@@ -67,6 +67,12 @@ impl Project {
     pub fn not_cleared(&self) -> Vec<String> {
         self.ignored_inputs.iter().chain(&self.keep_generated).cloned().collect()
     }
+
+    /// Whether `path` may go under `ignored_inputs`: not a kept path, inside one or holding one,
+    /// which `parse` refuses (`overlap`). P8 offers only what the project can declare.
+    pub fn declarable(&self, path: &str) -> bool {
+        !self.keep_generated.iter().any(|kept| same_or_nested(path.trim_end_matches('/'), kept))
+    }
 }
 
 const KEYS: [&str; 2] = ["ignored_inputs", "keep_generated"];
@@ -214,6 +220,18 @@ mod tests {
         assert_eq!(line_of("ignored_inputs:\n- a\n"), 2);
         assert_eq!(line_of("ignored_inputs:\n  - a\nslots: 3\n"), 3);
         assert!(parse("cache_limit: 1G").unwrap_err().message.contains("unknown key `cache_limit`"));
+    }
+
+    // A11.9
+    #[test]
+    fn a_kept_path_a_path_inside_one_or_holding_one_cannot_be_declared() {
+        let p = parse("keep_generated:\n  - Vendor/SDK.xcframework\n").unwrap();
+        assert!(!p.declarable("Vendor/SDK.xcframework"));
+        assert!(!p.declarable("Vendor/SDK.xcframework/"));
+        assert!(!p.declarable("Vendor/SDK.xcframework/ios-arm64"));
+        assert!(!p.declarable("Vendor"));
+        assert!(p.declarable("Vendor/SDK.xcframeworks"), "only a name prefix");
+        assert!(p.declarable("Other"));
     }
 
     // A30.7

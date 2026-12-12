@@ -219,7 +219,7 @@ ignored_inputs:
   - App/Generated.swift
 ```
 
-Ignored files a build generates in the slot are cleared when another worktree builds there (see the FAQ below). When regenerating them is expensive and the step that makes them checks they are current for the commit being built (a download script comparing a version file, say), list them under `keep_generated` in the same file; they then stay as they are across worktrees, and agb names them in an `agb: kept …` line when it does. A path cannot be under both lists.
+Ignored files a build generates in the slot are cleared when another worktree builds there (see the FAQ below). When regenerating them is expensive and the step that makes them checks they are current for the commit being built (a download script comparing a version file, say), and every build that reads them runs that step first (not only one scheme's pre-action), list them under `keep_generated` in the same file; agb does not check either condition; they then stay as they are across worktrees, and agb names them in an `agb: kept …` line when it does. A path cannot be under both lists.
 
 ```yaml
 keep_generated:

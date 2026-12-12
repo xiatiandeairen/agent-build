@@ -57,6 +57,32 @@ fn a_library_directory_only_the_linkers_note_names_is_named() {
     assert_eq!((r.code(), r.stdout().trim()), (0, "7"), "{}", r.all());
 }
 
+// A11.5
+#[test]
+fn a_path_only_a_warning_quotes_is_not_named_for_an_error() {
+    // A member compiles with a warning whose source line quotes an ignored file the worktree has;
+    // the other member fails on a name of its own. Only the error was said of the failure.
+    let w = World::new("cargo-ignored-warn");
+    let app = w.path("ws");
+    fs::create_dir_all(app.join("gen")).expect("mkdir");
+    git(&app, &["init", "-q"]);
+    write(&app.join(".gitignore"), "gen/\ntarget/\n");
+    write(&app.join("gen/old.txt"), "stale\n");
+    write(&app.join("Cargo.toml"), "[workspace]\nmembers = [\"w\", \"app\"]\nresolver = \"2\"\n");
+    write(&app.join("w/Cargo.toml"), "[package]\nname = \"w\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+    write(&app.join("w/src/lib.rs"), "pub fn f() {\n    let unused = \"gen/old.txt\";\n}\n");
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nw = { path = \"../w\" }\n";
+    write(&app.join("app/Cargo.toml"), manifest);
+    write(&app.join("app/src/main.rs"), "fn main() {\n    w::f();\n    foo\n}\n");
+    let lock = Command::new("cargo").arg("generate-lockfile").current_dir(&app).envs(toolchain_env()).status().expect("cargo");
+    assert!(lock.success(), "cargo generate-lockfile");
+    commit_all(&app, "ws");
+    let r = agb(&w, &app, &["build"], &[]);
+    assert_eq!(r.code(), 101, "{}", r.all());
+    assert!(r.stderr().contains("warnings=1") && r.stderr().contains("cannot find value `foo`"), "{}", r.all());
+    assert!(!r.stderr().contains(P8), "{}", r.all());
+}
+
 // A11.6
 #[test]
 fn files_rustc_could_not_read_are_named_all_at_once() {

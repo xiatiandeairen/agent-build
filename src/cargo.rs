@@ -145,11 +145,11 @@ fn finish(ctx: &Context, inv: &Invocation, heard: &Heard, root: &Path, ok: bool,
     explanation.iter().for_each(|l| eprintln!("{}", show(l)));
     let mut stats = Stats::default();
     heard.units.iter().for_each(|u| stats.add(u));
-    // P8 reads all that was said of the failure: each diagnostic with rustc's notes (the linker's
-    // `search path '…' not found` is in a note), errors first, then the explanation, then warnings.
+    // P8 reads what was said of the failure: each error with rustc's notes (the linker's
+    // `search path '…' not found` is in a note of its error), then the explanation. Not warnings:
+    // a search path some earlier build left in the worktree would be named for any failure.
     let said = |d: &Diagnostic| format!("{} {}", d.location.as_deref().unwrap_or_default(), d.rendered.as_deref().unwrap_or(&d.message));
-    let warnings = heard.diagnostics.iter().filter(|d| !d.error);
-    let texts: Vec<String> = errors.iter().map(|e| said(e)).chain(explanation.iter().cloned()).chain(warnings.map(said)).collect();
+    let texts: Vec<String> = errors.iter().map(|e| said(e)).chain(explanation.iter().cloned()).collect();
     // Relative paths are read where they were written: rustc's against the workspace root (its
     // working directory), a failed build script's against its package's directory. Other packages'
     // directories are not read, so a word like `assets/data.bin` names only the package that failed.
