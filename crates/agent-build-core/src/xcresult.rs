@@ -14,6 +14,9 @@ pub struct Issue {
     pub severity: Severity,
     /// `path:line:col` when Xcode knows the location, as compilers print it (1-based).
     pub location: Option<String>,
+    /// At a line of a file, as a compiler's error is; a link or project error points at the
+    /// project, or nowhere.
+    pub at_line: bool,
     pub message: String,
 }
 
@@ -23,6 +26,7 @@ pub fn issues(build_results: &Json) -> Vec<Issue> {
         build_results.get(key).items().iter().map(move |i| Issue {
             severity,
             location: i.get("sourceURL").str().and_then(location),
+            at_line: i.get("sourceURL").str().is_some_and(|u| u.contains("StartingLineNumber=")),
             message: i.get("message").str().unwrap_or_default().to_string(),
         })
     };

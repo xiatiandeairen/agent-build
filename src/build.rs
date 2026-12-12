@@ -252,11 +252,12 @@ fn unseen(line: &str, seen: &[String]) -> bool {
     !t.is_empty() && !seen.iter().any(|m| m.contains(t) || m.lines().next().is_some_and(|first| t.contains(first.trim())))
 }
 
-/// P8: git-ignored files a failed build looked for, in all it said of the failure: what the
-/// terminal showed (errors, the explanation), then its warnings. A missing search path is only a
-/// warning (`Search path '…/Gen/lib' not found`) while the error names the library alone, so the
-/// path may be nowhere else. Only what the worktree has and the slot lacks is named, so a warning
-/// about anything else names nothing.
+/// P8: git-ignored files a failed build looked for, in what the terminal showed of the failure
+/// (errors, the explanation). A library in a missing directory fails the link with only its name
+/// (`Library 'foo' not found`), the directory being in a warning (`Search path '…/Gen/lib' not
+/// found`); so when that names nothing and an error is not at a line of a file, the warnings are
+/// read too. Not otherwise: a compiler's error explains itself, and a search path some earlier build
+/// left in the worktree would be named for it.
 fn missing_ignored(
     ctx: &Context,
     inv: &args::Invocation,
@@ -269,8 +270,7 @@ fn missing_ignored(
         return Vec::new();
     }
     let said = |i: &xcresult::Issue| format!("{} {}", i.location.as_deref().unwrap_or_default(), i.message);
-    let warnings = issues.iter().filter(|i| i.severity == Severity::Warning);
-    let texts: Vec<String> = errors.iter().map(|e| said(e)).chain(explanation.iter().cloned()).chain(warnings.map(said)).collect();
+    let texts: Vec<String> = errors.iter().map(|e| said(e)).chain(explanation.iter().cloned()).collect();
     // Relative paths are read where they may have been written: script phases run in the project's
     // directory; SwiftPM words a target's path against its package's directory without saying which
     // package; anything else against the root.
@@ -281,15 +281,21 @@ fn missing_ignored(
             bases.push(b);
         }
     }
-    missing_in_slot(ctx, &texts, &bases)
+    let missing = missing_in_slot(ctx, &texts, &bases);
+    if !missing.is_empty() || errors.iter().all(|e| e.at_line) {
+        return missing;
+    }
+    let warnings: Vec<String> = issues.iter().filter(|i| i.severity == Severity::Warning).map(said).collect();
+    missing_in_slot(ctx, &warnings, &bases)
 }
 
-/// The git-ignored files these failure texts mention that the worktree has and the slot lacks.
+/// The git-ignored files these failure texts mention that the worktree has and the slot lacks, and
+/// that the project may declare: a path under `keep_generated` is made in the slot, never mirrored.
 /// Relative paths are read against each of `bases`, the directories the tool worked in (P8).
 pub fn missing_in_slot(ctx: &Context, texts: &[String], bases: &[String]) -> Vec<String> {
     let mentioned =
         project::mentioned_paths(texts.iter().map(String::as_str), &text(&ctx.paths.source), bases, |p| ctx.worktree.join(p).exists());
-    ignored::missing_in_slot(&ctx.worktree, &ctx.paths.source, &mentioned)
+    ignored::missing_in_slot(&ctx.worktree, &ctx.paths.source, &mentioned, &|p| ctx.project.declarable(p))
 }
 
 /// The outputs this run makes anew, removed before it starts so the output directory never mixes

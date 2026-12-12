@@ -63,13 +63,15 @@ fn mirror(src: &Path, dst: &Path) -> io::Result<usize> {
 /// already has (tracked or declared) is followed to its target; so is a link named here, so its
 /// target is named in the same run. A path that leaves the worktree names nothing further. Only
 /// paths the worktree has are named: a file missing there too is nothing a declaration brings.
-pub fn missing_in_slot(worktree: &Path, slot: &Path, mentioned: &[String]) -> Vec<String> {
+/// Only paths `may_declare` allows are named; a missing directory it refuses (one holding a path the
+/// project keeps as generated) is walked into, so what the build lacks beside that path is named.
+pub fn missing_in_slot(worktree: &Path, slot: &Path, mentioned: &[String], may_declare: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for p in mentioned {
         if !worktree.join(p).exists() {
             continue;
         }
-        for top in declarable(worktree, slot, Path::new(p)) {
+        for top in declarable(worktree, slot, Path::new(p), may_declare) {
             let top = top.to_string_lossy().into_owned();
             if !out.contains(&top) {
                 out.push(top);
@@ -82,7 +84,7 @@ pub fn missing_in_slot(worktree: &Path, slot: &Path, mentioned: &[String]) -> Ve
 /// The paths along `rel` that the slot lacks, walked one component at a time the way sync carries
 /// them (see `missing_in_slot`). `cur` only ever holds real directories, so a `..` in a link's
 /// target climbs from where the link points, not from where it sits.
-fn declarable(worktree: &Path, slot: &Path, rel: &Path) -> Vec<PathBuf> {
+fn declarable(worktree: &Path, slot: &Path, rel: &Path, may_declare: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
     let parts = |p: &Path| {
         p.components()
             .filter(|c| matches!(c, Component::Normal(_) | Component::ParentDir))
@@ -103,7 +105,8 @@ fn declarable(worktree: &Path, slot: &Path, rel: &Path) -> Vec<PathBuf> {
         }
         let next = cur.join(&name);
         let Ok(meta) = fs::symlink_metadata(worktree.join(&next)) else { break };
-        if fs::symlink_metadata(slot.join(&next)).is_err() && !named.iter().any(|n| next.starts_with(n)) {
+        let lacking = fs::symlink_metadata(slot.join(&next)).is_err();
+        if lacking && !named.iter().any(|n| next.starts_with(n)) && may_declare(&next.to_string_lossy()) {
             named.push(next.clone());
         }
         if !meta.file_type().is_symlink() {

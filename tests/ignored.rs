@@ -270,3 +270,41 @@ fn a_directory_only_a_warning_names_is_named() -> TestResult {
     assert_eq!(named(&r.stderr()), ["Gen"], "{}", r.all());
     Ok(())
 }
+
+// A11.5
+#[test]
+fn a_search_path_in_a_warning_is_not_named_for_a_compilers_error() {
+    // stalepath: the compiler error recorded in `error` with the warning recorded in `searchpath`.
+    // An earlier build left Gen/lib in the worktree; the build failed on a line of App.swift.
+    let w = World::new("ignored-stale-warning");
+    let a = repo(&w.path("app"));
+    write(&a.join(".gitignore"), "Gen/\n");
+    commit_all(&a, "ignore Gen");
+    write(&a.join("Gen/lib/libstale.a"), "archive\n");
+    let fail = [("FAKE_XCRESULT", fixture("xcresult/stalepath").to_string_lossy().into_owned()), ("FAKE_EXIT", "65".to_string())];
+    let r = w.build(&a, &fail);
+    assert_eq!(r.code(), 65, "{}", r.all());
+    assert!(r.stderr().contains("Cannot convert return expression"), "{}", r.all());
+    assert!(!r.stderr().contains(P8), "{}", r.all());
+}
+
+// A11.9
+#[test]
+fn a_path_the_project_keeps_as_generated_is_not_offered_for_declaring() {
+    let w = World::new("ignored-kept");
+    let a = repo(&w.path("app"));
+    write(&a.join(".gitignore"), "Gen/\n");
+    write(&a.join(".agents/agent-build/config.yaml"), "keep_generated:\n  - Gen/Kept.xcframework\n");
+    commit_all(&a, "ignore Gen");
+    write(&a.join("Gen/Kept.xcframework/Info.plist"), "kept\n");
+    write(&a.join("Gen/Other.xcframework/Info.plist"), "other\n");
+    let fail = |files: &str| [("FAKE_ERROR", files.to_string()), ("FAKE_EXIT", "65".to_string())];
+
+    let r = w.build(&a, &fail("Gen/Kept.xcframework/Info.plist\nGen/Other.xcframework/Info.plist"));
+    assert_eq!(named(&r.stderr()), ["Gen/Other.xcframework"], "{}", r.all());
+    assert!(!r.stderr().contains("Kept.xcframework\n") && !r.stderr().contains("- Gen/Kept"), "{}", r.all());
+    // Declaring it would be refused (A30.7): naming it would send the agent into that refusal.
+    let r = w.build(&a, &fail("Gen/Kept.xcframework/Info.plist"));
+    assert!(!r.stderr().contains(P8), "{}", r.all());
+    assert!(!r.stderr().contains("next:"), "{}", r.all());
+}
