@@ -1,6 +1,23 @@
 # agent-build
 
-`agb` 让任意 worktree 里的 `xcodebuild` 和 `cargo` 都在每个项目固定的一个构建槽里编译，增量编译和编译缓存在 worktree 之间延续。权威文档：[docs/design.md](docs/design.md)（目标、职责边界、取舍、依据、局限；只写意图，实现以代码为准）、[docs/cases.md](docs/cases.md)（行为清单）、[skill/SKILL.md](skill/SKILL.md)（给外部 agent 的用法）；介绍和安装见 [README.md](README.md)。
+`agb` 让任意 worktree 里的 `xcodebuild` 和 `cargo` 都在每个项目固定的一个构建槽里编译，增量编译和编译缓存在 worktree 之间延续。
+
+## 职责范围
+
+agb 只负责让一次编译在槽里跑得快且结果对，并把结果交回调用方的 worktree。范围内的错是 agb 的 bug；范围外的只保证不掩盖，在输出里点名缺什么，不替调用方做。
+
+- 负责：
+  - 槽里的代码和调用方 worktree 一致，同一个槽同一时刻只被一个编译写
+  - 复用 DerivedData、编译缓存和 cargo 的 target 目录
+  - 产物、结果包、归档、日志交到调用方自己的 worktree
+  - 把错误、失败的测试和没满足的前提整理成照着做就行的几行
+  - 不编译的 `xcodebuild`、`cargo` 调用原样放行
+- 不负责：
+  - 编译前的准备（生成代码、下载 SDK、打 xcframework）和修工程：归工程
+  - 增量判断和缓存 key 的对错：归 Xcode 和 Cargo，不重试、不清理，保留完整日志
+  - 排队、机器同时跑几个编译：归 aq 和 CI 配置
+  - 拉依赖、磁盘空间：归环境，原样输出，不自动删槽
+  - 初始化子模块：归调用方，原样镜像，不联网
 
 ## 完成标准
 
@@ -11,23 +28,21 @@
 - 测试以外不用 `unwrap`/`expect`/`panic`，函数不超过 60 行（由 `Cargo.toml`、`clippy.toml` 里的 clippy lint 兜底，`just clippy` 执行）；每个 `.rs` 文件不超过 400 行（由 `scripts/check-size.sh` 兜底）。
 - 依赖只用 workspace 内的路径依赖，`agent-build-core` 不依赖任何包（由 `scripts/check-deps.py` 兜底）。
 - `agent-build-core` 只放纯逻辑，不碰 git、Xcode 和文件系统，外部操作放进 `agent-build-sys`（core 的依赖为空由 `scripts/check-deps.py` 兜底；core 里做 IO 无检查）。
-- 新增或改变对外行为，先在 `docs/cases.md` 加一行；守它的测试在 `#[test]` 正上方的注释里写编号（`// A3, A3.1`）；`tests/` 下不守任何用例的测试写 `// outside the table: <原因>`（由 `scripts/check-cases.py` 兜底）。
+- 新增或改变对外行为，先登记用例，守它的测试在 `#[test]` 正上方的注释里写编号（`// A3, A3.1`）；`tests/` 下不守任何用例的测试写 `// outside the table: <原因>`（由 `scripts/check-cases.py` 兜底，登记的位置和格式见它开头的说明）。
+- 复用只交给 Xcode 和 Cargo 自己的输入追踪：不加自动重编、自建内容清单、rustc wrapper（无检查）。
+- 只写调用方 worktree 里 agb 的输出目录，不改它的其他文件和 git 状态（无检查）。
 - 命令、输出或退出码变了，同一个提交里改 `skill/SKILL.md`（无检查）。
 - 文档、用例和测试里提到雇主的代码库，只用中性占位（`某企业 iOS 工程`、`my-app`）（无检查）。
 
 ## 先问人
 
 - 改项目文件 `.agents/agent-build/config.yaml` 的键或含义：各项目把它提交在自己的仓库里。
-- 改构建槽的存储结构（槽目录下放什么、放在哪）：升级后每个已有的槽、每个容器都要冷编一次，见 design.md §3.8、D11。
+- 改构建槽的存储结构（槽目录下放什么、放在哪）：升级后每个已有的槽、每个容器都要冷编一次。
 
 ## 做什么读什么
 
 | 任务 | 读 |
 | --- | --- |
-| 判断一个问题该不该 agb 修，或在两种做法之间选 | design.md §1.2 范围（职责边界的唯一出处）、§2 设计取舍 |
-| 改某个机制，或想知道某条规则为什么这样定 | design.md §1.4 不变量、§2 的决策表、§3 机制的依据 |
-| 改 `agb cargo` | design.md §3.7 cargo |
-| 加或改用例 | docs/cases.md |
 | 改命令、输出或退出码 | skill/SKILL.md |
 | 给项目提编译提速建议 | skill/speed.md |
 | 把当前检出装到本机 | `just install` |

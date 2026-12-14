@@ -17,7 +17,7 @@
 
 [English](README.md) · 简体中文
 
-[快速开始](#快速开始) · [用法](#用法) · [原理](#原理) · [常见问题](#常见问题) · [设计依据](docs/design.md)
+[快速开始](#快速开始) · [用法](#用法) · [原理](#原理) · [常见问题](#常见问题)
 
 </div>
 
@@ -244,7 +244,6 @@ flowchart LR
 - 每个项目一个固定路径的编译槽：一份 git clone，加上常驻的 DerivedData（像 Xcode 自己一样，每个 workspace、工程或包一份；Cargo 是 `target/`）。路径不变，增量编译就能从一个 worktree 延续到下一个；先编 App、再单独编它的某个包，也不会互相作废。
 - 槽里的编译缓存提供编过一次的东西，比如以前编过的分支。
 - 槽和缓存放在 `$XDG_CACHE_HOME/agent-build/`（默认 `~/.cache/agent-build/`），随时可以删，下一次编译只是重新变冷。槽锁放在 `$XDG_STATE_HOME/agent-build/`，删缓存也不会让两个编译进同一个槽。
-- [docs/design.md](docs/design.md) 讲目标、范围，以及每个机制为什么这样设计。
 
 ## agb 会运行什么
 
@@ -309,7 +308,7 @@ just smoke           # 在样例工程上跑真实的 xcodebuild（几分钟；�
 
 - 不用第三方 crate，`agent-build-core` 不依赖任何东西（`just deps` 检查）。
 - 新行为先写进 [`docs/cases.md`](docs/cases.md)，再给守护它的测试标上用例编号。
-- 读 [`docs/design.md`](docs/design.md) 了解目标、范围，以及每个机制为什么这样设计。
+- 读 [`AGENTS.md`](AGENTS.md) 了解职责范围和硬约束。
 
 ## 许可证
 

@@ -97,7 +97,7 @@ fn as_is(tool: Tool, args: &[String]) -> Outcome {
 
 /// Step 4. Who the slot was synced for is removed before anything changes and written back only
 /// after the sync completes, so a sync cut short makes the next run clear the slot, whoever runs it.
-/// A slot that still cannot be synced is made again once: the slot is a cache (design.md), so damage
+/// A slot that still cannot be synced is made again once: the slot is a cache, so damage
 /// sync does not repair itself (a corrupt index, a read-only directory, ...) costs one cold build
 /// instead of failing every run. A failure on the worktree's side fails the second time too.
 fn sync_slot(ctx: &Context) -> io::Result<()> {
