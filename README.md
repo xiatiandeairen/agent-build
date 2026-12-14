@@ -17,7 +17,7 @@ so a new worktree's first build is incremental instead of cold.
 
 English · [简体中文](README.zh-CN.md)
 
-[Quick start](#quick-start) · [Usage](#usage) · [How it works](#how-it-works) · [FAQ](#faq) · [Design notes](docs/design.md)
+[Quick start](#quick-start) · [Usage](#usage) · [How it works](#how-it-works) · [FAQ](#faq)
 
 </div>
 
@@ -244,7 +244,6 @@ flowchart LR
 - Each project gets one build slot at a fixed path: a git clone plus a persistent DerivedData for each workspace, project or package you build (or Cargo `target/`), as Xcode itself keeps them. Because the paths never change, the incremental build carries over from one worktree to the next, and building an app and then one of its packages on its own does not undo either.
 - The slot's compilation cache serves anything already compiled once, such as a branch built earlier.
 - Slots and caches live in `$XDG_CACHE_HOME/agent-build/` (default `~/.cache/agent-build/`) and can be deleted at any time; the next build is just cold again. Slot locks live in `$XDG_STATE_HOME/agent-build/` so that deleting the cache never lets two builds into one slot.
-- [docs/design.md](docs/design.md) (Chinese) explains the goals, the scope and why each mechanism is the way it is.
 
 ## What agb runs
 
@@ -309,7 +308,7 @@ just smoke           # the real xcodebuild on the sample projects (a few minutes
 
 - No third-party crates, and `agent-build-core` depends on nothing (`just deps` checks this).
 - Add new behavior to [`docs/cases.md`](docs/cases.md) first, then tag the test that guards it with its case id.
-- Read [`docs/design.md`](docs/design.md) (Chinese) for the goals, the scope and why each mechanism is the way it is.
+- Read [`AGENTS.md`](AGENTS.md) (Chinese) for the scope and the hard constraints.
 
 ## License
 
