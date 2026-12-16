@@ -31,7 +31,7 @@ agb 只负责让一次编译在槽里跑得快且结果对，并把结果交回�
 - 新增或改变对外行为，先登记用例，守它的测试在 `#[test]` 正上方的注释里写编号（`// A3, A3.1`）；`tests/` 下不守任何用例的测试写 `// outside the table: <原因>`（由 `scripts/check-cases.py` 兜底，登记的位置和格式见它开头的说明）。
 - 复用只交给 Xcode 和 Cargo 自己的输入追踪：不加自动重编、自建内容清单、rustc wrapper（无检查）。
 - 只写调用方 worktree 里 agb 的输出目录，不改它的其他文件和 git 状态（无检查）。
-- 命令、输出或退出码变了，同一个提交里改 `skill/SKILL.md`（无检查）。
+- 命令、输出或退出码变了，同一个提交里改 `skill/SKILL.md`，并在提交正文写一行 `BREAKING CHANGE: <调用方要改什么>`；破坏性变更只能进次版本号（版本规则见 RELEASING.md，由 `scripts/release.sh` 和用例 A38 兜底；漏写这一行无检查）。
 - 文档、用例和测试里提到雇主的代码库，只用中性占位（`某企业 iOS 工程`、`my-app`）（无检查）。
 
 ## 先问人
@@ -46,6 +46,7 @@ agb 只负责让一次编译在槽里跑得快且结果对，并把结果交回�
 | 改命令、输出或退出码 | skill/SKILL.md |
 | 给项目提编译提速建议 | skill/references/speed.md |
 | 把当前检出装到本机 | `just install` |
+| 发版（只在用户说发版时） | RELEASING.md；`just release [minor]` 先预览，用户确认后加 `--yes` |
 
 ## 坑
 
