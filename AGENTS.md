@@ -44,7 +44,7 @@ agb 只负责让一次编译在槽里跑得快且结果对，并把结果交回�
 | 任务 | 读 |
 | --- | --- |
 | 改命令、输出或退出码 | skill/SKILL.md |
-| 给项目提编译提速建议 | skill/speed.md |
+| 给项目提编译提速建议 | skill/references/speed.md |
 | 把当前检出装到本机 | `just install` |
 
 ## 坑
