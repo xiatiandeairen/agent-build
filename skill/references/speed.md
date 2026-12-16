@@ -2,7 +2,7 @@
 
 文中的数字都来自同一个约 2400 个源文件的 iOS 工程（Xcode 27.2，Debug，模拟器），用来判断量级。换一个工程要重新测，不能直接照搬。
 
-目录：先定位 · 测量 · 工程上值得改的 · 不值得做的
+目录：先定位 · 测量 · 工程上值得改的 · 不用 agb 时跨 worktree 复用 · 不值得做的
 
 ## 先定位
 
@@ -40,6 +40,20 @@
 | 仓库内源码编译的 framework 开着 `BUILD_LIBRARY_FOR_DISTRIBUTION=YES` | 只给对外发布二进制的 target 打开 | 参考工程里开着它的 framework 每次空编译都重新生成模块接口，约 2.6 秒；完整原因没查完，关掉后要实测确认 | 对外发二进制的 target 必须保留 |
 | 开着 `ENABLE_MODULE_VERIFIER=YES` | 只在发布前的检查里打开 | `VerifyModule` 重跑一次约 5 秒 CPU | 模块头文件的问题晚一些才发现 |
 | scheme 的 pre-action 每次都跑 | 脚本先判断"已是最新"再提前退出 | pre-action 串行地跑在规划之前；参考工程做到了约 1.4 秒 | 小 |
+
+## 不用 agb 时跨 worktree 复用
+
+在 Xcode 里直接编、或直接跑 xcodebuild 时，加上这些设置；用 agb 时不用加。
+
+| 设置 | 效果 |
+| --- | --- |
+| `COMPILATION_CACHE_ENABLE_CACHING=YES` | 打开编译缓存（默认关），编译结果存进本机所有工程共用的缓存。 |
+| `SWIFT_ENABLE_PREFIX_MAPPING=YES`、`SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES`、`CLANG_ENABLE_PREFIX_MAPPING=YES`、`CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES` | 缓存 key 不含工程路径，路径不同的 worktree 也能命中同一份缓存。 |
+| `SWIFT_OTHER_PREFIX_MAPPINGS="<worktree 根>=/^wt"`、`CLANG_OTHER_PREFIX_MAPPINGS` 同值 | 源码在工程目录以外时（如本地包在兄弟目录）才加，让这些路径也能命中。 |
+| `COMPILER_INDEX_STORE_ENABLE=NO INDEX_ENABLE_DATA_STORE=NO` | 只在命令行编译时加，不写索引，省掉 agent 用不上的开销。 |
+| `-clonedSourcePackagesDirPath <固定目录> -onlyUsePackageVersionsFromResolvedFile` | 各 worktree 共用一份 SwiftPM 依赖，不再每个 worktree 重新拉。 |
+
+没开 explicit modules 的 target 不进缓存，先按上表第一行处理。
 
 ## 不值得做的
 
