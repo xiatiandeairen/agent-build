@@ -38,3 +38,7 @@ install:
     cp -R skill ~/.local/share/agent-build/skill.new
     rm -rf ~/.local/share/agent-build/skill
     mv ~/.local/share/agent-build/skill.new ~/.local/share/agent-build/skill
+
+# Release (rules in RELEASING.md): just release [patch|minor]; preview only until --yes. Run it directly
+release *args:
+    scripts/release.sh {{args}}
