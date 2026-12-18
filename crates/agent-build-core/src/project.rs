@@ -1,4 +1,4 @@
-//! `.agents/agent-build/` at the root of a worktree: what agb keeps for this project and this worktree.
+//! `.agents/agb/` at the root of a worktree: what agb keeps for this project and this worktree.
 //!
 //! `config.yaml` lists the git-ignored paths the build needs (precondition P8), and the git-ignored
 //! paths a build generates in the slot that may stay when another worktree takes the slot. Owned
@@ -20,8 +20,8 @@
 use crate::config::{ConfigError, strip_comment, unquote};
 use std::path::{Path, PathBuf};
 
-pub const FILE: &str = ".agents/agent-build/config.yaml";
-const OUTPUT: &str = ".agents/agent-build/output";
+pub const FILE: &str = ".agents/agb/config.yaml";
+const OUTPUT: &str = ".agents/agb/output";
 /// Written as `output/.gitignore`: ignores the directory, itself included.
 pub const OUTPUT_GITIGNORE: &str = "# Automatically created by agent-build.\n*\n";
 
@@ -257,12 +257,12 @@ mod tests {
     #[test]
     fn the_output_lives_in_the_worktree_and_ignores_itself() {
         let out = output(Path::new("/w"));
-        assert_eq!(out.dir, PathBuf::from("/w/.agents/agent-build/output"));
+        assert_eq!(out.dir, PathBuf::from("/w/.agents/agb/output"));
         assert!(
             [&out.products, &out.target, &out.staging, &out.result_bundle, &out.log].iter().all(|p| p.parent() == Some(out.dir.as_path()))
         );
         assert_eq!(OUTPUT_GITIGNORE.lines().last(), Some("*"));
-        assert!(Path::new(FILE).starts_with(".agents/agent-build"));
+        assert!(Path::new(FILE).starts_with(".agents/agb"));
     }
 
     // A11.2

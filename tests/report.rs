@@ -195,7 +195,7 @@ fn a_run_script_path_is_read_against_its_projects_directory() {
     let r = w.run(&a, &args, &env);
     assert!(r.stderr().contains("ignored_inputs:\n") && r.stderr().contains("\n  - xc/Gen\n"), "{}", r.all());
 
-    write(&a.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - xc/Gen\n");
+    write(&a.join(".agents/agb/config.yaml"), "ignored_inputs:\n  - xc/Gen\n");
     let declared = w.run(&a, &args, &env);
     assert!(!declared.stderr().contains("  - xc/Gen\n"), "declared, it is in the slot: {}", declared.all());
 }

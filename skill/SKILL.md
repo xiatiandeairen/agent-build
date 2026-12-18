@@ -25,7 +25,7 @@ clean 原样执行，清的是 worktree 自己的，不碰槽；编译结果不�
 
 1. 在 worktree 或它的子目录里，照平时的参数在 `xcodebuild` 或 `cargo` 前面加 `agb`。完成判据：拿到退出码。
 2. 按「输出和退出码」处理 stderr 里的行：先看编译器格式的错误和 `agb: test failed:`，再看最后一行汇总。`cargo run`、`bench` 的程序输出原样在 stdout。完成判据：汇总行是 `agb: ok`；或每个错误、每个失败的测试都已在 worktree 里修掉并重新编过。
-3. 要用产物时，从 `agb: products=`、`agb: archive=` 给的路径取。它们在这个 worktree 的 `.agents/agent-build/output/` 下（xcodebuild 在 `Products/`；cargo 在 `target/`，路径与 target 目录里相同，如 `target/debug/libfoo.a`），只会被这个 worktree 下一次产出同类东西的运行替换；要长期留的复制出来。cargo 只有 `build`、`rustc` 交产物，只交本项目的库和程序（`.a`、`.dylib`、可执行文件），`check`、`test` 不动上次的产物。完成判据：拿到了要用的产物路径。
+3. 要用产物时，从 `agb: products=`、`agb: archive=` 给的路径取。它们在这个 worktree 的 `.agents/agb/output/` 下（xcodebuild 在 `Products/`；cargo 在 `target/`，路径与 target 目录里相同，如 `target/debug/libfoo.a`），只会被这个 worktree 下一次产出同类东西的运行替换；要长期留的复制出来。cargo 只有 `build`、`rustc` 交产物，只交本项目的库和程序（`.a`、`.dylib`、可执行文件），`check`、`test` 不动上次的产物。完成判据：拿到了要用的产物路径。
 
 改代码只在 worktree 里改：槽每次运行都会被同步成 worktree 的样子，在槽里改的东西下一次就没了。换了 worktree，槽里上一个 worktree 编出来的被 git 忽略的文件（生成代码、venv 等）会被清掉，只留这个 worktree 在 `ignored_inputs` 里声明的和 `keep_generated` 里列出的；所以换 worktree 后第一次编译会重新跑生成步骤，较慢，属正常。重新生成很慢、生成步骤自己会核对版本、且每个会读它的编译（各 scheme、单独编的包）都会先跑这个步骤的路径，可以提议项目把它列进 `keep_generated`（不要自己替项目判断它安全）。
 

@@ -21,7 +21,7 @@ fn two_worktrees(w: &World) -> (PathBuf, PathBuf) {
     commit_all(&sdk, "ignore binaries");
     let a = repo(&w.path("app"));
     write(&a.join(".gitignore"), "*.generated\nvenv/\nVendor/\n");
-    write(&a.join(".agents/agent-build/config.yaml"), DECLARED);
+    write(&a.join(".agents/agb/config.yaml"), DECLARED);
     git(&a, &["submodule", "add", "-q", &sdk.to_string_lossy(), "External/SDK"]);
     commit_all(&a, "submodule, ignores, declared inputs");
     let b = w.path("b");
@@ -141,7 +141,7 @@ fn generated_paths_the_project_keeps_survive_a_switch_untouched() -> TestResult 
     let (a, b) = two_worktrees(&w);
     let config = format!("{DECLARED}keep_generated:\n  - venv\n  - External/SDK/Old.xcframework\n");
     for wt in [&a, &b] {
-        write(&wt.join(".agents/agent-build/config.yaml"), &config);
+        write(&wt.join(".agents/agb/config.yaml"), &config);
     }
     declare(&a, "from a\n");
     assert_eq!(w.build(&a, &[]).code(), 0);

@@ -315,7 +315,7 @@ mod tests {
         assert_eq!(kept_line(&[], "/w/a"), None);
         let one = kept_line(&["venv".into()], "/w/a").unwrap_or_default();
         assert!(
-            one.starts_with("agb: kept 1 generated path made by /w/a's build (keep_generated in .agents/agent-build/config.yaml): venv"),
+            one.starts_with("agb: kept 1 generated path made by /w/a's build (keep_generated in .agents/agb/config.yaml): venv"),
             "{one}"
         );
         let two = kept_line(&["venv".into(), "Vendor/SDK.xcframework".into()], "/w/a").unwrap_or_default();
@@ -325,11 +325,7 @@ mod tests {
     // A7.7
     #[test]
     fn tells_where_each_action_left_its_output() {
-        let (p, a, r) = (
-            "/w/.agents/agent-build/output/Products",
-            "/w/.agents/agent-build/output/App.xcarchive",
-            "/w/.agents/agent-build/output/result.xcresult",
-        );
+        let (p, a, r) = ("/w/.agents/agb/output/Products", "/w/.agents/agb/output/App.xcarchive", "/w/.agents/agb/output/result.xcresult");
         let build = output_lines(Action::Build, true, Some(p), a, Some(r));
         assert_eq!(build[0], format!("agb: results={r}"));
         assert!(build[1].contains(&format!("products={p}")) && build[1].contains("this worktree's next agb build"));

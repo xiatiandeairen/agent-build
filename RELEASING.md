@@ -20,7 +20,7 @@ The first release is `0.1.0`, the version Cargo.toml has carried so far.
 
 ## Breaking changes
 
-- A breaking change is anything a caller has to change for: a command, output line an agent reads, exit code, the skill, the `.agents/agent-build/config.yaml` keys.
+- A breaking change is anything a caller has to change for: a command, output line an agent reads, exit code, the skill, the `.agents/agb/config.yaml` keys.
 - Mark it in the commit body: `BREAKING CHANGE: <what callers change>` (`BREAKING-CHANGE:` and a `feat!:` subject count too), and update `skill/SKILL.md` in the same commit.
 - Breaking changes only ship in a MINOR. When one lands between milestones, close the current milestone early: release MINOR with what is done and move the rest of the goal to the next milestone.
 
