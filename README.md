@@ -100,17 +100,17 @@ The first build of a project is cold; from then on, every worktree of that proje
 cargo install --git https://github.com/xiatiandeairen/agent-build --locked agent-build
 ```
 
-Or from a checkout: `just install` builds and installs `~/.local/bin/agb` and, from the same commit, its skill to `~/.local/share/agent-build/skill`. `agb --version` prints the commit it was built from.
+Or from a checkout: `just install` builds and installs `~/.local/bin/agb`. `agb --version` prints the commit it was built from.
 
 ### Agent skill
 
 [`skill/SKILL.md`](skill/SKILL.md) tells an agent when to use `agb xcodebuild` and `agb cargo` and how to read their output (written in Chinese). For Claude Code, link it into your skills:
 
 ```bash
-ln -s ~/.local/share/agent-build/skill ~/.claude/skills/agent-build    # after `just install`
+ln -sfn "$PWD/skill" ~/.claude/skills/agent-build    # from the checkout
 ```
 
-Link the installed copy rather than the checkout, so the skill always describes the agb you run; after a `cargo install --git`, link `skill/` of the same commit. The skill is instructions only; it runs nothing by itself.
+Edits and updates to the checkout reach new sessions at once, so the skill can be newer than the installed agb; when the checkout's program has moved on, agb says so on stderr, and `just install` there brings it up to date. After a `cargo install --git`, link `skill/` of a checkout of the same commit. The skill is instructions only; it runs nothing by itself.
 
 ## Usage
 

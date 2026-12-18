@@ -50,7 +50,7 @@ clean 原样执行，清的是 worktree 自己的，不碰槽；编译结果不�
 | 现象 | 怎么办 |
 | --- | --- |
 | 找不到 `agb` | 告诉用户在 agent-build 仓库里跑 `just install` |
-| 行为和这里写的不一样 | `agb --version` 看装的是哪个提交，告诉用户在 agent-build 仓库里跑 `just install` |
+| 行为和这里写的不一样，或 stderr 有 `agb: this agb is … but … is at …` | 装的 agb 和这份说明不是同一版：`agb --version` 看装的是哪个提交，告诉用户在 agent-build 仓库里跑 `just install` |
 | 磁盘不够，或用户问 agb 占了多少 | `agb slots` 列出每个槽的占用、闲置时间和最后用它的 worktree（已删的标 `(gone)`）；要删哪些交给用户定，定了用 `agb slots remove <槽>...`，不要直接删目录。程序要读这份清单时用 `agb slots --json`，每个槽一行 JSON，顺序相同；没有记录的 `idle_s`、`worktree` 是 `null`，没有槽时不输出，读不了槽目录时退出码 1 |
 
 ## 给工程提速

@@ -10,8 +10,7 @@ fn git(dir: &str, args: &[&str]) -> Option<String> {
 fn main() {
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
     let commit = git(&dir, &["rev-parse", "HEAD"]).unwrap_or_default();
-    let dirty =
-        git(&dir, &["status", "--porcelain", "--", "src", "crates", "Cargo.toml", "Cargo.lock", "skill"]).is_some_and(|s| !s.is_empty());
+    let dirty = git(&dir, &["status", "--porcelain", "--", "src", "crates", "Cargo.toml", "Cargo.lock"]).is_some_and(|s| !s.is_empty());
     println!("cargo:rustc-env=AGB_COMMIT={commit}");
     println!("cargo:rustc-env=AGB_DIRTY={}", if dirty { "1" } else { "" });
     println!("cargo:rustc-env=AGB_SOURCE_DIR={dir}");
