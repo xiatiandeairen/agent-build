@@ -23,7 +23,7 @@ fn sample(dir: &Path) -> PathBuf {
 }
 
 fn out(worktree: &Path, rel: &str) -> PathBuf {
-    worktree.join(".agents/agent-build/output").join(rel)
+    worktree.join(".agents/agb/output").join(rel)
 }
 
 fn set_version(repo: &Path, v: &str) {
@@ -308,7 +308,7 @@ fn paths_cargo_prints_into_the_slot_point_at_the_worktree_however_the_cache_is_s
         assert!(!said.contains("/source/"), "a path into the slot's source: {cache:?}: {}", failed.all());
         assert!(said.contains("ignored_inputs:\n  - core/assets\n"), "{cache:?}: {}", failed.all());
         write(&r.join("ffi/src/lib.rs"), "pub fn broken() -> u8 { \"x\" }\n");
-        write(&r.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - core/assets\n");
+        write(&r.join(".agents/agb/config.yaml"), "ignored_inputs:\n  - core/assets\n");
         let broken = agb(&w, &r, &["build"], &env);
         let error = format!("{}/ffi/src/lib.rs:1:25: error: mismatched types", r.display());
         assert!(broken.stderr().contains(&error), "{cache:?}: {}", broken.all());

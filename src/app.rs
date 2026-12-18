@@ -22,7 +22,7 @@ pub struct Context {
     pub paths: slot::SlotPaths,
     /// What this run hands to its caller, in the worktree.
     pub output: project::Output,
-    /// The project file (`.agents/agent-build/config.yaml`): the git-ignored paths its build needs
+    /// The project file (`.agents/agb/config.yaml`): the git-ignored paths its build needs
     /// (precondition P8) and those its build makes that a switch keeps.
     pub project: project::Project,
     /// Who this worktree is to the slot's records (`switch::identity`).

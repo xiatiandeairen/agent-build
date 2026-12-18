@@ -90,7 +90,7 @@ fn running_as_is_leaves_the_slot_and_the_output_alone_and_does_not_wait_for_the_
     let a = repo(&w.path("app"));
     assert_eq!(w.build(&a, &[("FAKE_PRODUCT", "a".to_string())]).code(), 0);
     let slot = w.slot_src().parent().map(Path::to_path_buf).unwrap_or_default();
-    let out = a.join(".agents/agent-build/output");
+    let out = a.join(".agents/agb/output");
     let (slot_before, out_before) = (stamps(&slot), stamps(&out));
     assert!(out_before.keys().any(|p| p.ends_with("build.log")), "{out_before:?}");
     let r = w.run(&a, &["xcodebuild", "-showBuildSettings", "-scheme", "App"], &[]);

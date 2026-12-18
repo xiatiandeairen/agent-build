@@ -52,7 +52,7 @@ fn a_library_directory_only_the_linkers_note_names_is_named() {
     assert_ne!(r.code(), 0, "{}", r.all());
     assert!(r.stderr().contains("run again:\nignored_inputs:\n  - gen\n"), "{}", r.all());
 
-    write(&a.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - gen\n");
+    write(&a.join(".agents/agb/config.yaml"), "ignored_inputs:\n  - gen\n");
     let r = agb(&w, &a, &["run", "-q"], &[]);
     assert_eq!((r.code(), r.stdout().trim()), (0, "7"), "{}", r.all());
 }
@@ -122,7 +122,7 @@ fn files_rustc_could_not_read_are_named_all_at_once() {
     assert!(!plain.stderr().contains(" next: "), "a plain compile error has no next step: {}", plain.all());
 
     let declared: String = dirs.iter().map(|d| format!("  - {d}\n")).collect();
-    write(&repo.join(".agents/agent-build/config.yaml"), &format!("ignored_inputs:\n{declared}"));
+    write(&repo.join(".agents/agb/config.yaml"), &format!("ignored_inputs:\n{declared}"));
     let second = agb(&w, &r, &["build"], &[]);
     assert_eq!(second.code(), 0, "declared once, it builds: {}", second.all());
 }
@@ -167,7 +167,7 @@ fn a_build_scripts_relative_path_names_only_its_own_package() {
     assert_eq!(dot.code(), 101, "{}", dot.all());
     assert_eq!(named(&dot.stderr()), ["rust/dot/assets", "rust/shared"], "./ and ../ are relative too: {}", dot.all());
 
-    write(&repo.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - rust/bs/assets\n  - rust/dot/assets\n  - rust/shared\n");
+    write(&repo.join(".agents/agb/config.yaml"), "ignored_inputs:\n  - rust/bs/assets\n  - rust/dot/assets\n  - rust/shared\n");
     let declared = agb(&w, &r, &["build", "-p", "bs", "-p", "dot"], &[]);
     assert_eq!(declared.code(), 0, "declared, it builds: {}", declared.all());
 }
@@ -191,10 +191,10 @@ fn a_manifest_path_into_an_ignored_directory_is_refused_before_the_slot_naming_t
             run.all()
         );
         assert!(!w.cache().join("slots").exists(), "refused before any slot: {}", run.all());
-        assert!(!r.join(".agents/agent-build/output").exists(), "nothing written to the worktree");
+        assert!(!r.join(".agents/agb/output").exists(), "nothing written to the worktree");
     }
     // Declared, the same command builds in the slot.
-    write(&r.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - tasks/ign\n");
+    write(&r.join(".agents/agb/config.yaml"), "ignored_inputs:\n  - tasks/ign\n");
     let ok = agb(&w, &r, &["build", "--manifest-path", "tasks/ign/Cargo.toml"], &[]);
     assert_eq!(ok.code(), 0, "{}", ok.all());
 }

@@ -1,5 +1,5 @@
 //! Git-ignored inputs (precondition P8): named when a failed build looks for one, mirrored when
-//! the project declares it in `.agents/agent-build/config.yaml`.
+//! the project declares it in `.agents/agb/config.yaml`.
 #![allow(clippy::expect_used)] // test helpers: a failed setup step should stop the test with its message
 mod support;
 
@@ -46,7 +46,7 @@ fn ignored_inputs_are_named_when_missing_and_mirrored_once_declared() -> TestRes
     let fail = |file: &str| [("FAKE_ERROR", file.to_string()), ("FAKE_EXIT", "65".to_string())];
     let r = w.build(&a, &fail("App/Gen.generated"));
     assert_eq!(r.code(), 65, "{}", r.all());
-    assert!(r.stderr().contains(".agents/agent-build/config.yaml and run again:\nignored_inputs:\n"), "{}", r.all());
+    assert!(r.stderr().contains(".agents/agb/config.yaml and run again:\nignored_inputs:\n"), "{}", r.all());
     assert_eq!(named(&r.stderr()), ["App/Gen.generated"], "{}", r.all());
     let r = w.build(&a, &fail("App/A.swift"));
     assert!(!r.stderr().contains(P8), "{}", r.all());
@@ -56,7 +56,7 @@ fn ignored_inputs_are_named_when_missing_and_mirrored_once_declared() -> TestRes
     write(&a.join("gen/tool"), "#!/bin/sh\n");
     fs::set_permissions(a.join("gen/tool"), fs::Permissions::from_mode(0o755))?;
     symlink("lib/core.h", a.join("gen/link.h"))?;
-    write(&a.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - App/Gen.generated\n  - gen/\n");
+    write(&a.join(".agents/agb/config.yaml"), "ignored_inputs:\n  - App/Gen.generated\n  - gen/\n");
     let r = w.build(&a, &[]);
     assert_eq!(r.code(), 0, "{}", r.all());
     let slot = w.slot_src();
@@ -87,7 +87,7 @@ fn ignored_inputs_are_named_when_missing_and_mirrored_once_declared() -> TestRes
     assert_eq!(tree(&slot.join("gen")), tree(&a.join("gen")));
 
     // No longer declared: removed from the slot, so the build cannot use a stale copy.
-    write(&a.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - App/Gen.generated\n");
+    write(&a.join(".agents/agb/config.yaml"), "ignored_inputs:\n  - App/Gen.generated\n");
     assert_eq!(w.build(&a, &[]).code(), 0);
     assert!(!slot.join("gen").exists());
     fs::remove_file(a.join("App/Gen.generated"))?;
@@ -96,10 +96,10 @@ fn ignored_inputs_are_named_when_missing_and_mirrored_once_declared() -> TestRes
 
     // A broken project file is a usage error with its line; nothing is built.
     let count = w.path("count");
-    write(&a.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - ../outside\n");
+    write(&a.join(".agents/agb/config.yaml"), "ignored_inputs:\n  - ../outside\n");
     let r = w.build(&a, &[("FAKE_COUNT", count.to_string_lossy().into_owned())]);
     assert_eq!(r.code(), 64, "{}", r.all());
-    assert!(r.stderr().contains(".agents/agent-build/config.yaml: line 2:"), "{}", r.all());
+    assert!(r.stderr().contains(".agents/agb/config.yaml: line 2:"), "{}", r.all());
     assert!(!count.exists(), "xcodebuild ran with a bad project file");
     Ok(())
 }
@@ -121,7 +121,7 @@ fn declared_inputs_follow_each_worktree_whatever_their_size_and_modification_tim
     git(&a, &["worktree", "add", "-q", "--detach", &b.to_string_lossy()]);
     let (in_a, in_b) = (a.join("gen/core.h"), b.join("gen/core.h"));
     for wt in [&a, &b] {
-        write(&wt.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - gen\n");
+        write(&wt.join(".agents/agb/config.yaml"), "ignored_inputs:\n  - gen\n");
     }
 
     // Same size and modification time in both worktrees, different content: b gets its own.
@@ -195,7 +195,7 @@ fn missing_inputs_are_named_wherever_they_sit_and_as_they_would_be_declared() ->
     assert!(!w.build(&a, &fail("gen/Absent.swift")).stderr().contains(P8));
 
     // Declared as named: the build finds them, and no longer names them.
-    write(&a.join(".agents/agent-build/config.yaml"), "ignored_inputs:\n  - External/SDK/Core.xcframework\n  - gen\n");
+    write(&a.join(".agents/agb/config.yaml"), "ignored_inputs:\n  - External/SDK/Core.xcframework\n  - gen\n");
     let r = w.build(&a, &fail("External/SDK/Core.xcframework/ios-arm64/Headers/Core.h"));
     assert!(!r.stderr().contains(P8), "{}", r.all());
     assert!(w.slot_src().join("External/SDK/Core.xcframework/ios-arm64/Headers/Core.h").exists());
@@ -208,7 +208,7 @@ fn missing_inputs_are_named_wherever_they_sit_and_as_they_would_be_declared() ->
     let r = w.build(&a, &fail(&headers.join("\n")));
     assert_eq!(named(&r.stderr()), all, "{}", r.all());
     let declared: String = all.iter().map(|f| format!("  - {f}\n")).collect();
-    write(&a.join(".agents/agent-build/config.yaml"), &format!("ignored_inputs:\n  - External/SDK/Core.xcframework\n  - gen\n{declared}"));
+    write(&a.join(".agents/agb/config.yaml"), &format!("ignored_inputs:\n  - External/SDK/Core.xcframework\n  - gen\n{declared}"));
     let r = w.build(&a, &fail(&headers.join("\n")));
     assert!(!r.stderr().contains(P8), "{}", r.all());
     assert!(headers.iter().all(|h| w.slot_src().join(h).exists()));
@@ -235,13 +235,13 @@ fn missing_inputs_reached_through_ignored_links_are_named_as_sync_carries_them()
     // An ignored link is named itself, as sync copies it, and so is what it points to, in one run;
     // an absolute link out of the worktree is named and nothing past it; a chain is named link by link.
     for (file, expected) in [("Linked/v.h", vec!["Linked", "Vendor"]), ("Out/o.h", vec!["Out"]), ("Top/r.h", vec!["Top", "Mid", "Real"])] {
-        let _ = fs::remove_file(a.join(".agents/agent-build/config.yaml"));
+        let _ = fs::remove_file(a.join(".agents/agb/config.yaml"));
         let r = w.build(&a, &fail(file));
         assert_eq!(named(&r.stderr()), expected, "{}", r.all());
 
         // Declared as named: the file resolves in the slot and nothing is named any more.
         let listed: String = expected.iter().map(|p| format!("  - {p}\n")).collect();
-        write(&a.join(".agents/agent-build/config.yaml"), &format!("ignored_inputs:\n{listed}"));
+        write(&a.join(".agents/agb/config.yaml"), &format!("ignored_inputs:\n{listed}"));
         let r = w.build(&a, &fail(file));
         assert!(!r.stderr().contains(P8), "{}", r.all());
         assert!(w.slot_src().join(file).exists(), "{file} does not resolve in the slot");
@@ -294,7 +294,7 @@ fn a_path_the_project_keeps_as_generated_is_not_offered_for_declaring() {
     let w = World::new("ignored-kept");
     let a = repo(&w.path("app"));
     write(&a.join(".gitignore"), "Gen/\n");
-    write(&a.join(".agents/agent-build/config.yaml"), "keep_generated:\n  - Gen/Kept.xcframework\n");
+    write(&a.join(".agents/agb/config.yaml"), "keep_generated:\n  - Gen/Kept.xcframework\n");
     commit_all(&a, "ignore Gen");
     write(&a.join("Gen/Kept.xcframework/Info.plist"), "kept\n");
     write(&a.join("Gen/Other.xcframework/Info.plist"), "other\n");
