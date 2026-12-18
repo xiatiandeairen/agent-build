@@ -2,9 +2,11 @@
 #![allow(clippy::expect_used)] // test helpers: a failed setup step should stop the test with its message
 mod support;
 
+use agent_build_core::json::{self, Json};
+use agent_build_core::slots::{age, size};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use support::*;
 
 fn fake(w: &World, name: &str, sleep: &str) -> Vec<(&'static str, String)> {
@@ -80,4 +82,72 @@ fn refuses_names_that_are_not_slots() {
     }
     assert!(w.cache().join("slots").exists());
     assert_eq!(w.run(&a, &["slots", "remove"], &[]).code(), 64, "a remove with no names is a usage error");
+}
+
+/// A slot directory of `kib` KiB and, when given, the record of the build that last used it.
+fn fake_slot(w: &World, name: &str, kib: usize, last: Option<(&Path, u64)>) {
+    write(&w.cache().join("slots").join(name).join("blob"), &"x".repeat(kib * 1024));
+    if let Some((worktree, idle_secs)) = last {
+        let owner = w.path("xdg-state/agent-build/slots").join(name).join("owner");
+        write(&owner, &format!("pid 1, worktree {}\n", worktree.display()));
+        let file = fs::File::options().write(true).open(&owner).expect("open owner");
+        file.set_modified(SystemTime::now() - Duration::from_secs(idle_secs)).expect("set mtime");
+    }
+}
+
+/// The table row `agb slots` prints for what one JSON line says.
+fn row(slot: &Json) -> String {
+    let idle = slot.get("idle_s").num().map_or("?".to_string(), |s| age(s as u64));
+    let worktree = match (slot.get("worktree").str(), slot.get("worktree_exists")) {
+        (Some(w), Json::Bool(true)) => w.to_string(),
+        (Some(w), Json::Bool(false)) => format!("{w} (gone)"),
+        _ => "?".to_string(),
+    };
+    let bytes = slot.get("bytes").num().expect("bytes") as u64;
+    format!("{:>7}  {:>4}  {}  {}", size(bytes), idle, slot.get("name").str().expect("name"), worktree)
+}
+
+// A39
+#[test]
+fn json_lists_the_same_slots_in_the_same_order_as_the_table() {
+    let w = World::new("slots-json");
+    let here = w.path("a \"q\" \\b 中文");
+    fs::create_dir_all(&here).expect("worktree");
+    let gone = w.path("gone");
+    // Half a unit past each age, so the two runs cannot fall on different sides of a rounding step.
+    fake_slot(&w, "app-1a2b3c4d", 2048, Some((&here, 5_400)));
+    fake_slot(&w, "tmp-5e6f7a8b", 12, Some((&gone, 5 * 86_400 + 43_200)));
+    fake_slot(&w, "old-9c0d1e2f", 300, None);
+    let table = w.run(&w.root, &["slots"], &[]);
+    let r = w.run(&w.root, &["slots", "--json"], &[]);
+    assert_eq!((table.code(), r.code()), (0, 0), "{}", r.all());
+    let parsed: Vec<Json> = r.stdout().lines().map(|l| json::parse(l).unwrap_or_else(|| panic!("not JSON: {l}"))).collect();
+    let rows: Vec<String> = parsed.iter().map(row).collect();
+    let out = table.stdout();
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(rows, lines[1..lines.len() - 1], "{}", r.stdout());
+    let names: Vec<_> = parsed.iter().map(|s| s.get("name").str().unwrap_or_default()).collect();
+    assert_eq!(names, ["old-9c0d1e2f", "tmp-5e6f7a8b", "app-1a2b3c4d"]);
+    let keys: Vec<_> = parsed[0].members().iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(keys, ["name", "bytes", "idle_s", "worktree", "worktree_exists"]);
+    assert_eq!((parsed[0].get("idle_s"), parsed[0].get("worktree")), (&Json::Null, &Json::Null));
+}
+
+// A39
+#[test]
+fn json_prints_nothing_without_slots_and_takes_no_more_arguments() {
+    let w = World::new("slots-json-none");
+    let r = w.run(&w.root, &["slots", "--json"], &[]);
+    assert_eq!((r.code(), r.stdout().as_str()), (0, ""), "{}", r.all());
+    assert_eq!(w.run(&w.root, &["slots", "--json", "x"], &[]).code(), 64);
+}
+
+// A39
+#[test]
+fn json_fails_when_the_slots_cannot_be_read() {
+    let w = World::new("slots-json-unreadable");
+    write(&w.cache().join("slots"), "not a directory");
+    let r = w.run(&w.root, &["slots", "--json"], &[]);
+    assert_eq!((r.code(), r.stdout().as_str()), (1, ""), "{}", r.all());
+    assert!(r.stderr().contains("cannot read"), "{}", r.all());
 }

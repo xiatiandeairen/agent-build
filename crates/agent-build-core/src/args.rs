@@ -36,7 +36,7 @@ pub enum ArgError {
 }
 
 pub const USAGE: &str =
-    "usage: agb xcodebuild <xcodebuild arguments...>\n       agb cargo <cargo arguments...>\n       agb slots [remove <slot>...]";
+    "usage: agb xcodebuild <xcodebuild arguments...>\n       agb cargo <cargo arguments...>\n       agb slots [--json | remove <slot>...]";
 
 impl ArgError {
     pub fn message(&self) -> String {

@@ -48,13 +48,17 @@ pub fn age(secs: u64) -> String {
     }
 }
 
-/// The listing: least recently used first (those with no record before all), one line each, then
-/// a total and how to remove one.
+/// Least recently used first, those with no record before all.
+fn sort(entries: &mut [Entry]) {
+    entries.sort_by_key(|e| std::cmp::Reverse(e.idle_secs.unwrap_or(u64::MAX)));
+}
+
+/// The listing: one line per slot, then a total and how to remove one.
 pub fn lines(mut entries: Vec<Entry>, slots_dir: &str) -> Vec<String> {
     if entries.is_empty() {
         return vec![format!("agb: no slots in {slots_dir}")];
     }
-    entries.sort_by_key(|e| std::cmp::Reverse(e.idle_secs.unwrap_or(u64::MAX)));
+    sort(&mut entries);
     let total: u64 = entries.iter().map(|e| e.bytes).sum();
     let mut out = vec![format!("agb: slots in {slots_dir}, least recently used first (size, idle, slot, last worktree):")];
     for e in &entries {
@@ -71,6 +75,40 @@ pub fn lines(mut entries: Vec<Entry>, slots_dir: &str) -> Vec<String> {
         size(total),
         entries.len()
     ));
+    out
+}
+
+/// The listing for programs (`agb slots --json`): one JSON object per line, in the order of
+/// `lines`, and nothing when there are no slots. Other tools read these fields: add, never rename
+/// or drop one.
+pub fn json_lines(mut entries: Vec<Entry>) -> Vec<String> {
+    sort(&mut entries);
+    entries
+        .iter()
+        .map(|e| {
+            let idle = e.idle_secs.map_or_else(|| "null".to_string(), |s| s.to_string());
+            let worktree = e.worktree.as_deref().map_or_else(|| "null".to_string(), json_string);
+            format!(
+                r#"{{"name":{},"bytes":{},"idle_s":{idle},"worktree":{worktree},"worktree_exists":{}}}"#,
+                json_string(&e.name),
+                e.bytes,
+                e.worktree_exists
+            )
+        })
+        .collect()
+}
+
+fn json_string(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c < ' ' => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
     out
 }
 
@@ -108,6 +146,21 @@ mod tests {
         assert_eq!(owner_worktree(""), None);
         assert_eq!((size(5 << 30), size(340 << 20), size(1)), ("5.0G".into(), "340M".into(), "1K".into()));
         assert_eq!((age(59), age(60), age(7_200), age(172_800)), ("now".into(), "1m".into(), "2h".into(), "2d".into()));
+    }
+
+    // A39.1
+    #[test]
+    fn json_escapes_paths_and_keeps_one_line_per_slot() {
+        let worktree = "/w/a \"q\" \\b\n\t\u{1}\u{1f} 中文";
+        let out = json_lines(vec![entry("app-1a2b3c4d", 1, Some(7), Some(worktree), true), entry("old-9c0d1e2f", 0, None, None, false)]);
+        assert_eq!(
+            out,
+            [
+                r#"{"name":"old-9c0d1e2f","bytes":0,"idle_s":null,"worktree":null,"worktree_exists":false}"#,
+                r#"{"name":"app-1a2b3c4d","bytes":1073741824,"idle_s":7,"worktree":"/w/a \"q\" \\b\u000a\u0009\u0001\u001f 中文","worktree_exists":true}"#,
+            ]
+        );
+        assert_eq!(json_lines(vec![]), Vec::<String>::new());
     }
 
     // A37.2

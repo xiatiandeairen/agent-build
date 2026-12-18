@@ -294,7 +294,7 @@ agb 只在本机运行，不发送遥测，自己不发起任何网络连接；�
 <details>
 <summary><b>怎么释放磁盘空间？</b></summary>
 
-`agb slots` 列出每个槽的占用、离上次编译多久、最后用它的 worktree 还在不在。`agb slots remove <槽>...` 删掉没有编译在用的槽，这个项目的下一次编译只是重新变冷。整个删除 `$XDG_CACHE_HOME/agent-build/`（默认 `~/.cache/agent-build/`）也可以。每个项目的编译缓存受 `cache_limit` 限制；缓存反复被清时可以在配置里调大。
+`agb slots` 列出每个槽的占用、离上次编译多久、最后用它的 worktree 还在不在。`agb slots --json` 把同一份清单给程序读，每个槽一行 JSON：`name`、`bytes`、`idle_s` 和 `worktree`（没有编译记录时是 `null`）、`worktree_exists`；没有槽时不输出，读不了时退出码 1。`agb slots remove <槽>...` 删掉没有编译在用的槽，这个项目的下一次编译只是重新变冷。整个删除 `$XDG_CACHE_HOME/agent-build/`（默认 `~/.cache/agent-build/`）也可以。每个项目的编译缓存受 `cache_limit` 限制；缓存反复被清时可以在配置里调大。
 </details>
 
 ## 参与开发
