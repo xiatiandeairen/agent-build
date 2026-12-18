@@ -50,4 +50,4 @@ agb 只负责让一次编译在槽里跑得快且结果对，并把结果交回�
 
 ## 坑
 
-- 改了 `src/`、`crates/` 或 `skill/` 后：agent 用的仍是已安装的 `agb` 和已安装的 skill，直到 `just install` 从同一个提交把两者一起装上；`agb --version` 会写出它编自哪个提交。
+- 改了 `src/` 或 `crates/` 后：agent 用的仍是已安装的 `agb`，直到 `just install`；`agb --version` 会写出它编自哪个提交。`skill/` 由 `~/.claude/skills/agent-build` 直接链接，主检出里一改新会话就读到，可能比已安装的 `agb` 新：改了命令或输出的提交合入主检出后，接着跑 `just install`。
