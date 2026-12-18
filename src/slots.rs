@@ -1,4 +1,4 @@
-//! `agb slots` lists every project's slot; `agb slots remove <slot>...` deletes slots, each one
+//! `agb slots` lists every project's slot (`--json`: one object per line); `agb slots remove <slot>...` deletes slots, each one
 //! only while holding its lock, so a build that is using it is never pulled out from under it.
 use agent_build_core::args::USAGE;
 use agent_build_core::slots::{self, Entry};
@@ -8,7 +8,7 @@ use agent_build_sys::lock::SlotLock;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
-use std::{env, fs};
+use std::{env, fs, io};
 
 pub fn run(args: &[String]) -> ExitCode {
     let Some(dirs) = config::dirs(|k| env::var(k).ok()) else {
@@ -17,7 +17,15 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     let slots_dir = slot::as_xcode_prints(&dirs.cache).join("slots");
     match args.split_first() {
-        None => list(&slots_dir, &dirs.state),
+        None => print(&slots::lines(entries(&slots_dir, &dirs.state).unwrap_or_default(), &slots_dir.to_string_lossy())),
+        Some((flag, [])) if flag == "--json" => match entries(&slots_dir, &dirs.state) {
+            Ok(entries) => print(&slots::json_lines(entries)),
+            // No output means no slots, so a program must be able to tell this apart.
+            Err(e) => {
+                eprintln!("agb: cannot read {}: {e}", slots_dir.display());
+                ExitCode::from(1)
+            }
+        },
         Some((cmd, names)) if cmd == "remove" && !names.is_empty() => remove(&slots_dir, &dirs.state, names),
         _ => {
             eprintln!("agb: {USAGE}");
@@ -26,16 +34,21 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-fn list(slots_dir: &Path, state: &Path) -> ExitCode {
-    let names: Vec<String> = match fs::read_dir(slots_dir) {
-        Ok(rd) => rd.filter_map(Result::ok).filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect(),
-        Err(_) => Vec::new(),
-    };
-    let entries = names.into_iter().map(|name| entry(slots_dir, state, name)).collect();
-    for line in slots::lines(entries, &slots_dir.to_string_lossy()) {
+fn print(lines: &[String]) -> ExitCode {
+    for line in lines {
         println!("{line}");
     }
     ExitCode::SUCCESS
+}
+
+/// Every slot; none when the directory does not exist yet.
+fn entries(slots_dir: &Path, state: &Path) -> io::Result<Vec<Entry>> {
+    let names: Vec<String> = match fs::read_dir(slots_dir) {
+        Ok(rd) => rd.filter_map(Result::ok).filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e),
+    };
+    Ok(names.into_iter().map(|name| entry(slots_dir, state, name)).collect())
 }
 
 fn entry(slots_dir: &Path, state: &Path, name: String) -> Entry {
