@@ -98,7 +98,7 @@ pub fn json_lines(mut entries: Vec<Entry>) -> Vec<String> {
         .collect()
 }
 
-fn json_string(s: &str) -> String {
+pub(crate) fn json_string(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         match c {

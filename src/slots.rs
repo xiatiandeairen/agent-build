@@ -4,7 +4,7 @@ use agent_build_core::args::USAGE;
 use agent_build_core::slots::{self, Entry};
 use agent_build_core::{config, slot};
 use agent_build_sys::cache;
-use agent_build_sys::lock::SlotLock;
+use agent_build_sys::lock::{self, SlotLock};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
@@ -93,9 +93,11 @@ fn remove_one(root: &Path, held: &Path, name: &str) -> bool {
             return false;
         }
     };
+    let removing = lock::mark_removing(&lock).ok(); // for `agb builds`; it does not stop the removal
     let bytes = cache::disk_usage(root);
     // The lock file stays: a build already waiting on it must keep excluding the next one.
     let removed = fs::remove_dir_all(root);
+    drop(removing); // first: a build that takes the lock next must be seen
     drop(guard);
     match removed {
         Ok(()) => {

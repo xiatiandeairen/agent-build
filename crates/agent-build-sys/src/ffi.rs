@@ -15,6 +15,21 @@ const LOCK_NB: c_int = 4;
 const F_GETFD: c_int = 1;
 const F_SETFD: c_int = 2;
 const FD_CLOEXEC: c_int = 1;
+const F_GETLK: c_int = 7;
+const F_SETLK: c_int = 8;
+const F_UNLCK: i16 = 2;
+const F_WRLCK: i16 = 3;
+
+/// macOS's `struct flock`: a range of bytes in a file and who holds a lock on it.
+#[repr(C)]
+struct ByteRange {
+    start: i64,
+    /// 0 reaches to the end of the file, however far it grows.
+    len: i64,
+    pid: c_int,
+    kind: i16,
+    whence: i16,
+}
 
 pub const SIGHUP: i32 = 1;
 pub const SIGINT: i32 = 2;
@@ -42,6 +57,32 @@ pub fn set_inheritable(fd: c_int) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// Lock one byte of the file, which need not exist. The kernel drops the lock when this process
+/// ends, however it ends; a process it starts does not get it.
+pub fn lock_byte(fd: c_int, at: i64) -> io::Result<()> {
+    let mut range = ByteRange { start: at, len: 1, pid: 0, kind: F_WRLCK, whence: 0 };
+    // SAFETY: F_SETLK reads the struct, which has the C layout and outlives the call.
+    if unsafe { fcntl(fd, F_SETLK, &raw mut range) } < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
+/// Where a lock another process holds in `start..start + len` begins (`len` 0: to the end),
+/// without taking any lock. With several it is any of them, not the lowest. It sees whole-file locks (flock) too: on macOS both are one list.
+pub fn find_lock(fd: c_int, start: i64, len: i64) -> io::Result<Option<i64>> {
+    let mut range = ByteRange { start, len, pid: 0, kind: F_WRLCK, whence: 0 };
+    // SAFETY: F_GETLK reads and writes the struct, which has the C layout and outlives the call.
+    if unsafe { fcntl(fd, F_GETLK, &raw mut range) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((range.kind != F_UNLCK).then_some(range.start))
+}
+
+/// Whether a process with this id runs; one that may not be signalled does.
+pub fn runs(pid: u32) -> bool {
+    // SAFETY: signal 0 only checks; kill reads its integer arguments.
+    c_int::try_from(pid)
+        .is_ok_and(|pid| unsafe { kill(pid, 0) } == 0 || io::Error::last_os_error().kind() == io::ErrorKind::PermissionDenied)
 }
 
 /// Send `sig` to every process in process group `pgid`. A group that is already gone is not an error.
