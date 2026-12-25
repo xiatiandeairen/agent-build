@@ -211,3 +211,21 @@ pub fn cargo(w: &World, cwd: &Path, args: &[&str], extra: &[(&'static str, Strin
     full.extend_from_slice(args);
     w.run(cwd, &full, &toolchain_with(extra))
 }
+
+/// The names in `dir`, sorted; none when it cannot be read.
+pub fn names(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> =
+        fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    out.sort();
+    out
+}
+
+/// Builds twice: the first run brings the link into the slot, the second meets it there.
+pub fn build_twice(w: &World, wt: &Path) {
+    for run in 1..=2 {
+        let r = w.build(wt, &[]);
+        assert_eq!(r.code(), 0, "run {run}: {}", r.all());
+        assert!(!r.stderr().contains("could not be synced"), "run {run}: {}", r.all());
+        assert_eq!(snapshot(&w.slot_src()), snapshot(wt), "run {run}: the slot equals the worktree");
+    }
+}

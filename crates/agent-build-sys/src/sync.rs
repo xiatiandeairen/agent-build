@@ -9,6 +9,7 @@
 //! commit the worktree has checked out). A build script that reads the branch or the index sees
 //! the slot's state, not the worktree's.
 use crate::git;
+use crate::links;
 use agent_build_core::switch::{self, Fate};
 use std::collections::HashSet;
 use std::fs;
@@ -59,6 +60,9 @@ pub fn sync(worktree: &Path, slot: &Path, clear: Option<&[String]>) -> io::Resul
         }
     }
     for path in git::gitlinks(worktree)? {
+        if !links::may_change(worktree, slot, &path)? {
+            continue;
+        }
         let declared = clear.map(|d| switch::under(d, &path));
         let sub = submodule(&worktree.join(&path), &slot.join(&path), declared.as_deref())?;
         written += sub.written;
@@ -70,19 +74,20 @@ pub fn sync(worktree: &Path, slot: &Path, clear: Option<&[String]>) -> io::Resul
 /// Makes cargo run the build scripts of the packages in the slot and its initialised submodules
 /// again: each script's modification time becomes now (`switch::build_script` says why). Cargo then
 /// recompiles the script, runs it, and rebuilds its package and what depends on it; a project with
-/// no ignored files in its source tree never gets here.
+/// no ignored files in its source tree never gets here. A script a link leads to outside the slot is
+/// the user's file and keeps its time.
 pub fn rerun_build_scripts(worktree: &Path, slot: &Path) -> io::Result<()> {
     let now = std::time::SystemTime::now();
-    for manifest in git::cargo_manifests(slot)? {
+    for manifest in git::cargo_manifests(slot)?.into_iter().filter(|m| links::is_inside(slot, m)) {
         let Some(script) = switch::build_script(&fs::read_to_string(slot.join(&manifest))?) else { continue };
         let dir = Path::new(&manifest).parent().unwrap_or(Path::new(""));
-        match fs::File::open(slot.join(dir).join(script)) {
-            Ok(file) => file.set_modified(now)?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {} // `build.rs` is only the default
-            Err(e) => return Err(e),
+        let script = slot.join(dir).join(script);
+        // Nor is there one to touch when it does not exist: `build.rs` is only the default.
+        if links::leads_inside(slot, &script) {
+            fs::File::open(script)?.set_modified(now)?;
         }
     }
-    for path in git::gitlinks(worktree)? {
+    for path in git::gitlinks(worktree)?.into_iter().filter(|p| links::leads_inside(slot, &slot.join(p))) {
         if git::is_own_checkout(&worktree.join(&path)) {
             rerun_build_scripts(&worktree.join(&path), &slot.join(&path))?;
         }
@@ -91,15 +96,16 @@ pub fn rerun_build_scripts(worktree: &Path, slot: &Path) -> io::Result<()> {
 }
 
 /// Removes the ignored `path` unless it is declared or holds a declared path. A repository of its
-/// own inside a directory being sorted is left alone, as git leaves it (N14). Returns whether it
-/// removed anything.
+/// own inside a directory being sorted is left alone, as git leaves it (N14); a link is only a
+/// link, whatever it points to. Returns whether it removed anything.
 fn prune(slot: &Path, path: &str, declared: &[String]) -> io::Result<bool> {
     let full = slot.join(path);
+    let is_dir = fs::symlink_metadata(&full).is_ok_and(|m| m.is_dir());
     match switch::fate(path, declared) {
         Fate::Keep => Ok(false),
-        Fate::Remove if full.join(".git").exists() => Ok(false),
+        Fate::Remove if is_dir && full.join(".git").exists() => Ok(false),
         Fate::Remove => remove(&full).map(|()| true),
-        Fate::Descend if !full.is_dir() => remove(&full).map(|()| true),
+        Fate::Descend if !is_dir => remove(&full).map(|()| true),
         Fate::Descend => {
             let mut removed = false;
             for entry in fs::read_dir(&full)? {
@@ -129,10 +135,12 @@ fn overlay(worktree: &Path, slot: &Path) -> io::Result<usize> {
     let mut written = restore.len();
     // `dir/` is an untracked nested repository: a separate repository, which git does not look into either.
     for e in wanted.iter().filter(|e| !e.path.ends_with('/')) {
-        let dst = slot.join(&e.path);
+        let ours = links::may_change(worktree, slot, &e.path)?;
         if e.is_deletion() {
-            remove(&dst)?;
-        } else if copy_if_differs(&worktree.join(&e.path), &dst)? {
+            if !links::is_behind(slot, &e.path) {
+                remove(&slot.join(&e.path))?;
+            }
+        } else if ours && copy_if_differs(&worktree.join(&e.path), &slot.join(&e.path))? {
             written += 1;
         }
     }
@@ -141,8 +149,12 @@ fn overlay(worktree: &Path, slot: &Path) -> io::Result<usize> {
 
 /// An initialised submodule is mirrored recursively; an uninitialised one stays empty in the slot.
 /// The slot's side needs no check: `sync` makes a submodule slot that is not a usable checkout of
-/// its own (the empty directory git leaves for a gitlink, say) again.
+/// its own (the empty directory git leaves for a gitlink, say) again. A link in its place, which
+/// git does not report, goes first: the sync would run git in the checkout it leads to.
 fn submodule(src: &Path, dst: &Path, clear: Option<&[String]>) -> io::Result<Synced> {
+    if links::is_link(dst) {
+        remove(dst)?;
+    }
     if git::is_own_checkout(src) {
         return sync(src, dst, clear);
     }
