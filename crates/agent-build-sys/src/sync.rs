@@ -79,7 +79,10 @@ pub fn sync(worktree: &Path, slot: &Path, clear: Option<&[String]>) -> io::Resul
 pub fn rerun_build_scripts(worktree: &Path, slot: &Path) -> io::Result<()> {
     let now = std::time::SystemTime::now();
     for manifest in git::cargo_manifests(slot)?.into_iter().filter(|m| links::is_inside(slot, m)) {
-        let Some(script) = switch::build_script(&fs::read_to_string(slot.join(&manifest))?) else { continue };
+        // A manifest that is gone (its crate deleted or moved, not committed), or that cargo could not
+        // read either (test data), has no script to run. One the build needs, cargo reports itself.
+        let Ok(text) = fs::read_to_string(slot.join(&manifest)) else { continue };
+        let Some(script) = switch::build_script(&text) else { continue };
         let dir = Path::new(&manifest).parent().unwrap_or(Path::new(""));
         let script = slot.join(dir).join(script);
         // Nor is there one to touch when it does not exist: `build.rs` is only the default.
