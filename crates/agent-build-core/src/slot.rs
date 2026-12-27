@@ -37,8 +37,13 @@ pub struct SlotPaths {
     pub derived_data: PathBuf,
     /// The project's own compilation cache; cleared after a build that left it over `cache_limit`.
     pub compilation_cache: PathBuf,
-    /// cargo's target directory. Like DerivedData it has no size limit: deleting it means a cold build.
+    /// The target directory of the cargo workspace this run builds (`for_workspace`); before that, the
+    /// directory that holds one per workspace. Like DerivedData it has no size limit: deleting it
+    /// means a cold build.
     pub target: PathBuf,
+    /// The one target directory of an agb from before each workspace had its own; the next cargo
+    /// build removes it.
+    pub old_target: PathBuf,
     /// Held with flock for the whole run; the kernel releases it when the last process holding it
     /// exits. It lives outside `root`: deleting the slot (the cache is deletable) must not delete
     /// the lock a running build holds, or the next run would lock a new file and build beside it.
@@ -64,7 +69,8 @@ pub fn slot_paths(cache_dir: &Path, state_dir: &Path, name: &str) -> SlotPaths {
         source: root.join("source"),
         derived_data: root.join("DerivedData"),
         compilation_cache: root.join("CompilationCache"),
-        target: root.join("target"),
+        target: root.join("CargoTarget"),
+        old_target: root.join("target"),
         lock: held.join("lock"),
         owner: held.join("owner"),
         ignored_record: root.join("ignored_inputs"),
@@ -72,6 +78,15 @@ pub fn slot_paths(cache_dir: &Path, state_dir: &Path, name: &str) -> SlotPaths {
         products_for: root.join("products_for"),
         root,
     }
+}
+
+/// `<name>-<8 hex of the key>` for a workspace or container; the repository's root is `root-...`.
+fn named(key: &str) -> String {
+    let last = key.rsplit('/').next().unwrap_or(key);
+    let stem = last.strip_suffix(".xcworkspace").or_else(|| last.strip_suffix(".xcodeproj")).unwrap_or(last);
+    let stem: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' }).collect();
+    let stem = if stem.is_empty() { "root".to_string() } else { stem };
+    format!("{stem}-{:08x}", (fnv1a(key.as_bytes()) >> 32) as u32)
 }
 
 /// Where a slot's lock and owner live, under the state directory.
@@ -84,13 +99,18 @@ impl SlotPaths {
     /// whose tests that DerivedData holds. Named `<container name>-<8 hex of the key>`, as Xcode
     /// names its default DerivedData after the workspace.
     pub fn for_container(mut self, key: &str) -> SlotPaths {
-        let last = key.rsplit('/').next().unwrap_or(key);
-        let stem = last.strip_suffix(".xcworkspace").or_else(|| last.strip_suffix(".xcodeproj")).unwrap_or(last);
-        let stem: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' }).collect();
-        let stem = if stem.is_empty() { "root".to_string() } else { stem };
-        let dir = format!("{stem}-{:08x}", (fnv1a(key.as_bytes()) >> 32) as u32);
+        let dir = named(key);
         self.derived_data = self.root.join("DerivedData").join(&dir);
         self.products_for = self.root.join("products_for").join(dir);
+        self
+    }
+
+    /// The paths for one cargo workspace (its root relative to the repository's): a target directory of
+    /// its own. Cargo names what it builds after the package's name, version and place in its
+    /// workspace, so two workspaces with a package of the same name overwrite each other's and each
+    /// takes the other's for its own.
+    pub fn for_workspace(mut self, key: &str) -> SlotPaths {
+        self.target = self.root.join("CargoTarget").join(named(key));
         self
     }
 
@@ -163,7 +183,7 @@ mod tests {
         assert!(a.as_os_str().len() < products.as_os_str().len(), "{} vs {}", a.display(), products.display());
     }
 
-    // A5.2
+    // A5.2, A22.1
     #[test]
     fn each_project_has_its_own_lock() {
         let c = Path::new("/c");
@@ -171,6 +191,8 @@ mod tests {
         let b = slot_paths(c, Path::new("/s"), &slot_name(Some("u:a/two.git"), "/g"));
         assert_ne!(a.lock, b.lock);
         assert_eq!(a.lock, slot_paths(c, Path::new("/s"), &slot_name(Some("u:a/one.git"), "/other")).lock);
+        let own = |key: &str| a.clone().for_workspace(key).target;
+        assert!(own("").starts_with(a.root.join("CargoTarget")) && own("tools/xtask") != own("xtask") && own("") != a.old_target);
         assert!(a.source.starts_with(&a.root) && a.derived_data.starts_with(&a.root) && a.target.starts_with(&a.root));
         assert!(!a.lock.starts_with(&a.root) && !a.owner.starts_with(&a.root), "deleting the slot leaves its lock");
         assert!(a.lock.starts_with(Path::new("/s")) && a.owner.starts_with(Path::new("/s")));

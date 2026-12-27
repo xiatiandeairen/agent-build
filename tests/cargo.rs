@@ -130,11 +130,11 @@ fn clean_runs_as_is_and_leaves_the_slot_warm() {
     let w = World::new("cargo-clean");
     let r = sample(&w.path("repo"));
     assert_eq!(agb(&w, &r, &["build"], &[]).code(), 0);
-    let target = w.slot_src().with_file_name("target");
+    let targets = w.slot_src().with_file_name("CargoTarget");
     let cleaned = agb(&w, &r, &["clean"], &[]);
     assert_eq!(cleaned.code(), 0, "{}", cleaned.all());
     assert!(cleaned.stderr().starts_with("agb: not a slot build; running as is: cargo clean\n"), "{}", cleaned.all());
-    assert!(target.join("debug").is_dir(), "clean emptied the slot every worktree shares");
+    assert!(names(&targets).iter().any(|t| targets.join(t).join("debug").is_dir()), "clean emptied the slot every worktree shares");
     let again = agb(&w, &r, &["build"], &[]);
     assert!(again.stderr().contains(" rebuilt=0 "), "the build after clean was not warm: {}", again.all());
 }

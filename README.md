@@ -176,7 +176,7 @@ agb: products=…/crate/.agents/agb/output/target (replaced by this worktree's n
 agb: ok slot=crate-b481e086 sync=0.1s build=1.3s units fresh=0 rebuilt=4 errors=0 warnings=0 log=…/crate/.agents/agb/output/build.log
 ```
 
-- Cargo runs in the slot with the slot's `target/`, so Cargo's own incremental build carries over from one worktree to the next.
+- Cargo runs in the slot with a target directory kept there for each Cargo workspace of the repository, so Cargo's own incremental build carries over from one worktree to the next.
 - Built in the slot: `build`, `check`, `test`, `bench`, `run`, `doc`, `clippy`, `rustc`. Everything else (`fmt`, `fix`, `clippy --fix`, `add`, `update`, `clean`, install, publish, queries) runs as is in the worktree, so `fmt` edits the worktree's files and `clean` leaves the shared slot warm.
 - `--target-dir`, `--message-format` and `CARGO_TARGET_DIR` are owned by agb and dropped with a notice.
 - rustc runs without a wrapper such as sccache: the rustc wrapper variables are set empty, which also overrides `build.rustc-wrapper` in Cargo's config. A wrapper's cache key can miss inputs that change the result; reuse is decided by Cargo alone.
@@ -236,12 +236,12 @@ flowchart LR
     S["sync: rewrite only<br/>files whose content changed"] --> L{"slot free?"}
     L -- no --> Q["wait for the build<br/>holding the slot"]
     Q --> L
-    L -- yes --> B["xcodebuild or cargo in the slot<br/>fixed path · DerivedData or target/<br/>compilation cache"]
+    L -- yes --> B["xcodebuild or cargo in the slot<br/>fixed path · DerivedData or target directory<br/>compilation cache"]
     B --> R["report: errors with worktree paths,<br/>failed tests, one summary line"]
     B --> O["worktree's .agents/agb/output/<br/>products · result bundle · log"]
 ```
 
-- Each project gets one build slot at a fixed path: a git clone plus a persistent DerivedData for each workspace, project or package you build (or Cargo `target/`), as Xcode itself keeps them. Because the paths never change, the incremental build carries over from one worktree to the next, and building an app and then one of its packages on its own does not undo either.
+- Each project gets one build slot at a fixed path: a git clone plus a persistent DerivedData for each workspace, project or package you build, as Xcode itself keeps them, and a target directory for each Cargo workspace. Because the paths never change, the incremental build carries over from one worktree to the next, and building an app and then one of its packages on its own does not undo either.
 - The slot's compilation cache serves anything already compiled once, such as a branch built earlier.
 - Slots and caches live in `$XDG_CACHE_HOME/agent-build/` (default `~/.cache/agent-build/`) and can be deleted at any time; the next build is just cold again. Slot locks live in `$XDG_STATE_HOME/agent-build/` so that deleting the cache never lets two builds into one slot.
 

@@ -33,15 +33,14 @@ struct Heard {
     stderr: Vec<String>,
 }
 
-pub fn run(ctx: &Context, inv: &Invocation, lock: &SlotLock, sync_secs: f64) -> Outcome {
-    let out = &ctx.output;
+pub fn run(mut ctx: Context, inv: &Invocation, lock: &SlotLock, sync_secs: f64) -> Outcome {
+    let out = ctx.output.clone();
     let replaced = if inv.kind == Kind::Build { vec![out.log.clone(), out.target.clone()] } else { vec![out.log.clone()] };
-    if let Err(e) = deliver::prepare(out, &replaced) {
+    if let Err(e) = deliver::prepare(&out, &replaced) {
         eprintln!("agb: cannot ready the output directory {}: {e}", out.dir.display());
         return Outcome::SyncFailed;
     }
     let program = app::program(Tool::Cargo);
-    let env = args::env(&text(&ctx.paths.target));
     let set: Vec<String> =
         args::WRAPPER_VARS.iter().filter(|k| std::env::var(k).is_ok_and(|v| !v.is_empty())).map(|k| k.to_string()).collect();
     if let Some(line) = msg::wrappers_off_line(&set) {
@@ -53,12 +52,15 @@ pub fn run(ctx: &Context, inv: &Invocation, lock: &SlotLock, sync_secs: f64) -> 
     // through a link. Each line is put in agb's spelling as it arrives, so the rewrite to the
     // worktree and P8 meet a single spelling (A21.4).
     let spelling = (ctx.paths.source.canonicalize().map(|p| text(&p)).unwrap_or_default(), text(&ctx.paths.source));
-    let root =
-        workspace_root(&program, &env, &cwd, &inv.args).map_or_else(|| cwd.clone(), |r| PathBuf::from(as_agb_spells(&text(&r), &spelling)));
+    let root = workspace_root(&program, &args::env(&text(&ctx.paths.target)), &cwd, &inv.args)
+        .map_or_else(|| cwd.clone(), |r| PathBuf::from(as_agb_spells(&text(&r), &spelling)));
+    ctx.paths = ctx.paths.for_workspace(&workspace_key(&root, &spelling.0));
+    let env = args::env(&text(&ctx.paths.target));
+    remove_old_target(&ctx.paths.old_target);
     eprintln!("{}", msg::started_line(&ctx.slot_name, &text(&out.log)));
     let argv = args::command_line(inv);
     let started = Instant::now();
-    let (ended, heard) = listen(ctx, inv, &program, &argv, &env, &cwd, &text(&root), lock, &spelling);
+    let (ended, heard) = listen(&ctx, inv, &program, &argv, &env, &cwd, &text(&root), lock, &spelling);
     let build_secs = started.elapsed().as_secs_f64();
     let outcome = match ended {
         Ok(Ended::Exited(code)) => Outcome::Built(code),
@@ -68,8 +70,26 @@ pub fn run(ctx: &Context, inv: &Invocation, lock: &SlotLock, sync_secs: f64) -> 
             Outcome::Built(127)
         }
     };
-    finish(ctx, inv, &heard, &root, outcome == Outcome::Built(0), (sync_secs, build_secs));
+    finish(&ctx, inv, &heard, &root, outcome == Outcome::Built(0), (sync_secs, build_secs));
     outcome
+}
+
+/// The workspace's root relative to the repository's, whatever links lead to it; its own path when it
+/// is outside the slot.
+fn workspace_key(root: &Path, slot_src: &str) -> String {
+    let real = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    real.strip_prefix(slot_src).map_or_else(|_| text(&real), text)
+}
+
+/// Removes the target directory all workspaces shared before each had its own: nothing reads it any
+/// more, and it can hold gigabytes. Best effort: it does not affect the build.
+fn remove_old_target(dir: &Path) {
+    if dir.exists() {
+        match sync::remove(dir) {
+            Ok(()) => eprintln!("{}", msg::old_target_line(&text(dir))),
+            Err(e) => eprintln!("agb: cannot remove {}, which nothing uses any more: {e}", dir.display()),
+        }
+    }
 }
 
 /// Runs cargo, sorting each line into what the report needs and writing the log: cargo's own

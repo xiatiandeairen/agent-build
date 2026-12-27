@@ -164,6 +164,20 @@ pub fn manifest_dirs(dir: &Path) -> io::Result<Vec<String>> {
     Ok(dirs)
 }
 
+/// The mode and path of each file and submodule of the commit the slot is at, from its index.
+pub fn index(slot: &Path) -> io::Result<Vec<(String, String)>> {
+    let out = git(At::Slot(slot), &["ls-files", "-s", "-z"], None)?;
+    let entry = |e: &str| e.split_once('\t').and_then(|(m, path)| Some((m.split(' ').next()?.to_string(), path.to_string())));
+    Ok(String::from_utf8_lossy(&out).split('\0').filter_map(entry).collect())
+}
+
+/// Directories of this slot checkout that hold no file git tracks or would add: empty, or only
+/// ignored files. The outermost one of each.
+pub fn bare_dirs(slot: &Path) -> io::Result<Vec<String>> {
+    let out = git(At::Slot(slot), &["ls-files", "-z", "--others", "--directory", "--exclude-standard"], None)?;
+    Ok(String::from_utf8_lossy(&out).split('\0').filter_map(|p| p.strip_suffix('/')).map(String::from).collect())
+}
+
 /// Put these tracked paths back to their HEAD content.
 pub fn restore(slot: &Path, paths: &[String]) -> io::Result<()> {
     if paths.is_empty() {

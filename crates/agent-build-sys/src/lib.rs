@@ -5,6 +5,7 @@ pub mod deliver;
 mod ffi;
 pub mod git;
 pub mod ignored;
+pub mod layout;
 pub mod links;
 pub mod lock;
 pub mod relink;
