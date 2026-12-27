@@ -176,7 +176,7 @@ agb: products=…/crate/.agents/agb/output/target (replaced by this worktree's n
 agb: ok slot=crate-b481e086 sync=0.1s build=1.3s units fresh=0 rebuilt=4 errors=0 warnings=0 log=…/crate/.agents/agb/output/build.log
 ```
 
-- Cargo 在槽里运行，用槽里的 `target/`，所以 Cargo 自己的增量编译能从一个 worktree 延续到下一个。
+- Cargo 在槽里运行，仓库里每个 Cargo 工作区在槽里各有一份 target 目录，所以 Cargo 自己的增量编译能从一个 worktree 延续到下一个。
 - 在槽里编：`build`、`check`、`test`、`bench`、`run`、`doc`、`clippy`、`rustc`。其余（`fmt`、`fix`、`clippy --fix`、`add`、`update`、`clean`、安装、发布、查询）在 worktree 里原样执行：`fmt` 改的是 worktree 里的文件，`clean` 不会把共用的槽清冷。
 - `--target-dir`、`--message-format` 和 `CARGO_TARGET_DIR` 由 agb 决定，会被去掉并给出提示。
 - rustc 不经过 sccache 这类 wrapper 运行：rustc wrapper 相关的环境变量被置空，这也会覆盖 Cargo 配置里的 `build.rustc-wrapper`。wrapper 的缓存键可能漏掉影响结果的输入，复用只交给 Cargo 自己判断。
@@ -236,12 +236,12 @@ flowchart LR
     S["同步：只重写<br/>内容变了的文件"] --> L{"槽空闲？"}
     L -- 否 --> Q["等占着槽的<br/>那次编译结束"]
     Q --> L
-    L -- 是 --> B["在槽里运行 xcodebuild 或 cargo<br/>固定路径 · DerivedData 或 target/<br/>编译缓存"]
+    L -- 是 --> B["在槽里运行 xcodebuild 或 cargo<br/>固定路径 · DerivedData 或 target 目录<br/>编译缓存"]
     B --> R["报告：带 worktree 路径的错误、<br/>失败的测试、一行汇总"]
     B --> O["worktree 的 .agents/agb/output/<br/>产物 · result bundle · 日志"]
 ```
 
-- 每个项目一个固定路径的编译槽：一份 git clone，加上常驻的 DerivedData（像 Xcode 自己一样，每个 workspace、工程或包一份；Cargo 是 `target/`）。路径不变，增量编译就能从一个 worktree 延续到下一个；先编 App、再单独编它的某个包，也不会互相作废。
+- 每个项目一个固定路径的编译槽：一份 git clone，加上常驻的 DerivedData（像 Xcode 自己一样，每个 workspace、工程或包一份；Cargo 是每个工作区一份 target 目录）。路径不变，增量编译就能从一个 worktree 延续到下一个；先编 App、再单独编它的某个包，也不会互相作废。
 - 槽里的编译缓存提供编过一次的东西，比如以前编过的分支。
 - 槽和缓存放在 `$XDG_CACHE_HOME/agent-build/`（默认 `~/.cache/agent-build/`），随时可以删，下一次编译只是重新变冷。槽锁放在 `$XDG_STATE_HOME/agent-build/`，删缓存也不会让两个编译进同一个槽。
 

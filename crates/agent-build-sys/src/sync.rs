@@ -8,8 +8,8 @@
 //! staged but not committed is not staged in the slot (the submodule's files are still at the
 //! commit the worktree has checked out). A build script that reads the branch or the index sees
 //! the slot's state, not the worktree's.
-use crate::git;
-use crate::links;
+use crate::{git, layout, links};
+use agent_build_core::status::Entry;
 use agent_build_core::switch::{self, Fate};
 use std::collections::HashSet;
 use std::fs;
@@ -29,8 +29,8 @@ pub struct Synced {
 }
 
 /// With `clear`, the slot has changed hands: git-ignored files not among these declared paths are
-/// removed, in each submodule too (`switch`).
-pub fn sync(worktree: &Path, slot: &Path, clear: Option<&[String]>) -> io::Result<Synced> {
+/// removed, in each submodule too (`switch`). `keep` are the paths a build made that are never removed.
+pub fn sync(worktree: &Path, slot: &Path, clear: Option<&[String]>, keep: &[String]) -> io::Result<Synced> {
     remove_stale_locks(&slot.join(".git"))?;
     let want = git::head(worktree)?;
     // Whether the slot is usable is not checked beforehand: reading its HEAD from `<slot>/.git` fails
@@ -53,18 +53,21 @@ pub fn sync(worktree: &Path, slot: &Path, clear: Option<&[String]>) -> io::Resul
         }
         git::checkout(slot, &want)?;
     }
-    let mut written = overlay(worktree, slot)?;
+    let changes = git::status(worktree)?;
+    let mut written = overlay(worktree, slot, &changes)?;
     if let Some(declared) = clear {
         for path in git::ignored(slot)? {
             lost |= prune(slot, &path, declared)?;
         }
     }
-    for path in git::gitlinks(worktree)? {
+    let submodules = git::gitlinks(worktree)?;
+    lost |= layout::settle(worktree, slot, &changes, &submodules, keep)?;
+    for path in submodules {
         if !links::may_change(worktree, slot, &path)? {
             continue;
         }
         let declared = clear.map(|d| switch::under(d, &path));
-        let sub = submodule(&worktree.join(&path), &slot.join(&path), declared.as_deref())?;
+        let sub = submodule(&worktree.join(&path), &slot.join(&path), declared.as_deref(), &switch::under(keep, &path))?;
         written += sub.written;
         lost |= sub.lost_build_outputs;
     }
@@ -119,9 +122,9 @@ fn prune(slot: &Path, path: &str, declared: &[String]) -> io::Result<bool> {
     }
 }
 
-/// Uncommitted state: undo the slot's own changes the worktree does not have, then copy the worktree's.
-fn overlay(worktree: &Path, slot: &Path) -> io::Result<usize> {
-    let wanted = git::status(worktree)?;
+/// Uncommitted state: undo the slot's own changes the worktree does not have, then copy the worktree's
+/// (`wanted`).
+fn overlay(worktree: &Path, slot: &Path, wanted: &[Entry]) -> io::Result<usize> {
     let wanted_paths: HashSet<&str> = wanted.iter().map(|e| e.path.as_str()).collect();
     let mut restore = Vec::new();
     for e in git::slot_status(slot)? {
@@ -154,12 +157,12 @@ fn overlay(worktree: &Path, slot: &Path) -> io::Result<usize> {
 /// The slot's side needs no check: `sync` makes a submodule slot that is not a usable checkout of
 /// its own (the empty directory git leaves for a gitlink, say) again. A link in its place, which
 /// git does not report, goes first: the sync would run git in the checkout it leads to.
-fn submodule(src: &Path, dst: &Path, clear: Option<&[String]>) -> io::Result<Synced> {
+fn submodule(src: &Path, dst: &Path, clear: Option<&[String]>, keep: &[String]) -> io::Result<Synced> {
     if links::is_link(dst) {
         remove(dst)?;
     }
     if git::is_own_checkout(src) {
-        return sync(src, dst, clear);
+        return sync(src, dst, clear, keep);
     }
     if dst.join(".git").exists() {
         remove(dst)?;

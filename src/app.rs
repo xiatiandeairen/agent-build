@@ -72,7 +72,7 @@ pub fn run(argv: &[String]) -> Outcome {
     let sync_secs = started.elapsed().as_secs_f64();
     match &request {
         SlotBuild::Xcodebuild(inv) => build::run(&ctx, inv, &lock, sync_secs),
-        SlotBuild::Cargo(inv) => cargo::run(&ctx, inv, &lock, sync_secs),
+        SlotBuild::Cargo(inv) => cargo::run(ctx, inv, &lock, sync_secs),
     }
 }
 
@@ -108,7 +108,7 @@ fn sync_slot(ctx: &Context) -> io::Result<()> {
     }
     let not_cleared = ctx.project.not_cleared();
     let declared = clear.then_some(not_cleared.as_slice());
-    let synced = match sync::sync(&ctx.worktree, &ctx.paths.source, declared) {
+    let synced = match sync::sync(&ctx.worktree, &ctx.paths.source, declared, &ctx.project.keep_generated) {
         Ok(synced) => synced,
         Err(e) => {
             if signals::pending().is_some() {
@@ -116,7 +116,7 @@ fn sync_slot(ctx: &Context) -> io::Result<()> {
             }
             eprintln!("{}", report::slot_remade_line(&e.to_string()));
             sync::remove(&ctx.paths.source)?;
-            sync::sync(&ctx.worktree, &ctx.paths.source, declared)?
+            sync::sync(&ctx.worktree, &ctx.paths.source, declared, &ctx.project.keep_generated)?
         }
     };
     ignored::sync(&ctx.worktree, &ctx.paths.source, &ctx.project.ignored_inputs, &ctx.paths.ignored_record)?;

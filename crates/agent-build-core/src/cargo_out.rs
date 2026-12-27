@@ -240,6 +240,10 @@ pub fn started_line(slot: &str, log: &str) -> String {
     format!("{PREFIX} building in slot {slot}; cargo's full output: {log}")
 }
 
+pub fn old_target_line(dir: &str) -> String {
+    format!("{PREFIX} removed {dir}: each cargo workspace now has a target directory of its own, so its first build here starts cold")
+}
+
 #[cfg(test)]
 #[path = "cargo_out_tests.rs"]
 mod tests;
