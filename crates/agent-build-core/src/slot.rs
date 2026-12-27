@@ -151,6 +151,9 @@ mod tests {
         assert_eq!(local, slot_name(None, "/Users/me/code/My App/.git"));
         assert_ne!(local, slot_name(None, "/Users/me/other/My App/.git"));
         assert!(slot_name(Some("https://host/x/"), "/g").starts_with("x-"));
+        // Other programs keep the name (`agb slots for`), so it must not show the token in an address.
+        let secret = slot_name(Some("https://user:token-abc@host/team/my-app.git"), "/g");
+        assert!(secret.starts_with("my-app-") && secret.len() == "my-app-".len() + 8, "{secret}");
     }
 
     // A13.1

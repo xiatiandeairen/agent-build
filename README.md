@@ -294,7 +294,7 @@ Output locations are owned by agb: the flag is dropped with a notice, and everyt
 <details>
 <summary><b>How do I free disk space?</b></summary>
 
-`agb builds` lists what is building now: for how long, for which worktree, and how many builds of the same project wait for it. `agb builds --json` prints one JSON object per line for programs: `name`, `project`, `worktree`, `secs`, `waiting`; it prints nothing when nothing builds and exits 1 when it cannot tell.
+`agb builds` lists what is building now: for how long, for which worktree, and how many builds of the same project wait for it. `agb builds --json` prints one JSON object per line for programs: `name`, `project`, `worktree`, `secs`, `waiting`; it prints nothing when nothing builds and exits 1 when it cannot tell. `agb slots for cargo test` (or any other `xcodebuild` or `cargo` command) prints the name of the slot that command would build in, and nothing when it builds in none, so a program that queues builds can start one per project.
 
 `agb slots` lists every slot with its size, how long since a build used it and whether that worktree still exists. `agb slots --json` prints the same list for programs, one JSON object per line: `name`, `bytes`, `idle_s` and `worktree` (`null` when no build is on record), `worktree_exists`; it prints nothing when there are no slots and exits 1 when it cannot read them. `agb slots remove <slot>...` deletes slots no build is holding; the next build of that project is just cold again. Deleting `$XDG_CACHE_HOME/agent-build/` (default `~/.cache/agent-build/`) as a whole also works. Each project's compilation cache is capped by `cache_limit`; raise it in the config if the cache keeps being cleared.
 </details>

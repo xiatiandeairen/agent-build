@@ -140,6 +140,27 @@ fn usage(message: &str) -> Outcome {
     Outcome::Usage
 }
 
+/// The worktree around `cwd` and the name of the slot a build started there uses; the error says why
+/// there is none. `agb slots for` answers from here too, so it never names another slot than a build uses.
+pub fn place(cwd: &Path, tool: Tool) -> Result<(PathBuf, String), String> {
+    let worktree = git::toplevel(cwd).map_err(|_| refusal::not_in_repository_line(cwd, tool.name()))?;
+    // The repository found from here may only enclose this directory without tracking it; building
+    // then would take that whole repository for the project (a home directory kept in git). A
+    // repository whose own root tracks nothing yet is the project itself, not one enclosing it.
+    let at_root = cwd.canonicalize().ok().as_deref() == Some(worktree.as_path());
+    if !at_root && !git::tracks_any(cwd) {
+        return Err(format!(
+            "git does not track any file in {} (the repository at {} only encloses it); run agb in a directory git tracks, or `git add` this one",
+            cwd.display(),
+            worktree.display()
+        ));
+    }
+    git::head(&worktree).map_err(|_| refusal::no_commit_line(&worktree, tool.name()))?;
+    let common = git::common_dir(&worktree).map_err(|e| e.to_string())?;
+    let name = slot::slot_name(git::origin(&worktree).as_deref(), &common.to_string_lossy());
+    Ok((worktree, name))
+}
+
 fn prepare(mut request: SlotBuild) -> Result<(Context, SlotBuild), Outcome> {
     let dropped = match &request {
         SlotBuild::Xcodebuild(inv) => &inv.dropped,
@@ -149,31 +170,12 @@ fn prepare(mut request: SlotBuild) -> Result<(Context, SlotBuild), Outcome> {
         eprintln!("{}", report::dropped_line(d));
     }
     let cwd = env::current_dir().map_err(|e| usage(&format!("cannot read the current directory: {e}")))?;
-    let tool = match &request {
-        SlotBuild::Xcodebuild(_) => Tool::Xcodebuild,
-        SlotBuild::Cargo(_) => Tool::Cargo,
-    }
-    .name();
-    let worktree = git::toplevel(&cwd).map_err(|_| usage(&refusal::not_in_repository_line(&cwd, tool)))?;
-    // The repository found from here may only enclose this directory without tracking it; building
-    // then would take that whole repository for the project (a home directory kept in git). A
-    // repository whose own root tracks nothing yet is the project itself, not one enclosing it.
-    let at_root = cwd.canonicalize().ok().as_deref() == Some(worktree.as_path());
-    if !at_root && !git::tracks_any(&cwd) {
-        return Err(usage(&format!(
-            "git does not track any file in {} (the repository at {} only encloses it); run agb in a directory git tracks, or `git add` this one",
-            cwd.display(),
-            worktree.display()
-        )));
-    }
-    git::head(&worktree).map_err(|_| usage(&refusal::no_commit_line(&worktree, tool)))?;
+    let (worktree, slot_name) = place(&cwd, request.tool()).map_err(|m| usage(&m))?;
     let prefix = git::prefix(&cwd).unwrap_or_default();
     let mut dirs = config::dirs(|k| env::var(k).ok()).ok_or_else(|| usage("HOME is not set"))?;
     dirs.cache = slot::as_xcode_prints(&dirs.cache);
     let config = load_yaml(&dirs.config.join("config.yaml"), config::parse)?.unwrap_or_default();
     let project = load_yaml(&worktree.join(project::FILE), project::parse)?.unwrap_or_default();
-    let common = git::common_dir(&worktree).map_err(|e| usage(&e.to_string()))?;
-    let slot_name = slot::slot_name(git::origin(&worktree).as_deref(), &common.to_string_lossy());
     let mut paths = slot::slot_paths(&dirs.cache, &dirs.state, &slot_name);
     let output = project::output(&worktree);
     if let Some(message) = unsynced_project(&request, &cwd, &worktree, &project.ignored_inputs) {
