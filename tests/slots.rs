@@ -151,3 +151,56 @@ fn json_fails_when_the_slots_cannot_be_read() {
     assert_eq!((r.code(), r.stdout().as_str()), (1, ""), "{}", r.all());
     assert!(r.stderr().contains("cannot read"), "{}", r.all());
 }
+
+/// What `agb slots for <args>` prints in `dir`, without the newline.
+fn slot_for(w: &World, dir: &Path, args: &[&str]) -> String {
+    let r = w.run(dir, &[&["slots", "for"], args].concat(), &[]);
+    assert_eq!(r.code(), 0, "{args:?}: {}", r.all());
+    r.stdout().trim_end_matches('\n').to_string()
+}
+
+// A41
+#[test]
+fn names_the_slot_a_command_would_build_in_without_building() {
+    let w = World::new("slots-for");
+    let a = repo(&w.path("one"));
+    let b = w.path("one-b");
+    git(&a, &["worktree", "add", "-q", &b.to_string_lossy(), "HEAD"]);
+    let build = ["xcodebuild", "build", "-scheme", "App"];
+    let name = slot_for(&w, &a, &build);
+    assert!(name.starts_with("one-") && !name.contains('\n'), "{name}");
+    assert_eq!(slot_for(&w, &b, &build), name, "another worktree of the project");
+    assert_eq!(slot_for(&w, &b, &["cargo", "--offline", "test", "--", "x"]), name, "either tool");
+    for as_is in [&["cargo", "fmt"][..], &["cargo"], &["xcodebuild", "-list"], &["xcodebuild", "clean", "-scheme", "App"]] {
+        assert_eq!(slot_for(&w, &a, as_is), "", "{as_is:?} runs without a slot");
+    }
+    assert!(!w.cache().exists() && !w.path("xdg-state").exists(), "asking makes nothing");
+    assert_eq!(w.build(&a, &[]).code(), 0);
+    assert_eq!(slot_of(&w, "one-").file_name().expect("name").to_string_lossy(), name, "the build used that slot");
+    let running = w.spawn(&a, &fake(&w, "a", "2"));
+    wait_for(&w.path("a-started"));
+    assert_eq!(slot_for(&w, &b, &build), name, "asked while a build holds it: answers at once");
+    assert!(!w.path("a-done").exists(), "the build was still running");
+    assert_eq!(Run(running.wait_with_output().expect("wait")).code(), 0);
+}
+
+// A41.1
+#[test]
+fn a_command_agb_would_refuse_has_no_slot_and_says_why() {
+    let w = World::new("slots-for-refused");
+    let a = repo(&w.path("one"));
+    fs::create_dir_all(w.path("plain")).expect("mkdir");
+    let refused = |dir: &Path, args: &[&str]| {
+        let r = w.run(dir, &[&["slots", "for"], args].concat(), &[]);
+        assert_eq!((r.code(), r.stdout().as_str()), (64, ""), "{args:?}: {}", r.all());
+        assert!(r.stderr().starts_with("agb: "), "{}", r.all());
+        r.stderr()
+    };
+    assert!(refused(&w.path("plain"), &["cargo", "build"]).contains("not in a git repository"));
+    let empty = w.path("empty");
+    fs::create_dir_all(&empty).expect("mkdir");
+    git(&empty, &["init", "-q"]);
+    assert!(refused(&empty, &["cargo", "build"]).contains("no commit yet"));
+    refused(&a, &["swift", "build"]);
+    refused(&a, &[]);
+}

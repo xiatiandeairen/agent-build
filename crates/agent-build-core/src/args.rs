@@ -35,7 +35,7 @@ pub enum ArgError {
     MissingValue(String),
 }
 
-pub const USAGE: &str = "usage: agb xcodebuild <xcodebuild arguments...>\n       agb cargo <cargo arguments...>\n       agb slots [--json | remove <slot>...]\n       agb builds [--json]";
+pub const USAGE: &str = "usage: agb xcodebuild <xcodebuild arguments...>\n       agb cargo <cargo arguments...>\n       agb slots [--json | remove <slot>... | for <xcodebuild|cargo> <arguments...>]\n       agb builds [--json]";
 
 impl ArgError {
     pub fn message(&self) -> String {

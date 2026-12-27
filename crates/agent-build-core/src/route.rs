@@ -25,6 +25,15 @@ pub enum SlotBuild {
     Cargo(crate::cargo::Invocation),
 }
 
+impl SlotBuild {
+    pub fn tool(&self) -> Tool {
+        match self {
+            SlotBuild::Xcodebuild(_) => Tool::Xcodebuild,
+            SlotBuild::Cargo(_) => Tool::Cargo,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     Slot(SlotBuild),

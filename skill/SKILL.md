@@ -37,6 +37,7 @@ agb 把当前 worktree 的内容同步进这个项目固定路径的槽（一份
 | 找不到 `agb`，行为和这里写的不一样，或出现 `agb: this agb is … but … is at …` | 告诉用户在 agent-build 仓库里跑 `just install` |
 | 磁盘不够，或用户问 agb 占了多少 | `agb slots` 列出每个槽；删哪些由用户定，定了用 `agb slots remove <槽>...`，不直接删目录 |
 | 想知道谁在编译、有几次在等 | `agb builds`；程序要读时加 `--json`，每个编译一行，没有编译时不输出，读不了时退出码 1 |
+| 排队的程序想知道一条编译会占哪个槽 | `agb slots for <xcodebuild 或 cargo 命令>` 只输出槽名，不占槽的不输出；不编译 |
 
 ## 给工程提速
 

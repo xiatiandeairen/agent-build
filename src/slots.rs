@@ -1,6 +1,9 @@
 //! `agb slots` lists every project's slot (`--json`: one object per line); `agb slots remove <slot>...` deletes slots, each one
 //! only while holding its lock, so a build that is using it is never pulled out from under it.
+//! `agb slots for <command>` names the slot a command would build in, for a program that queues builds.
+use crate::app;
 use agent_build_core::args::USAGE;
+use agent_build_core::route::{self, Request};
 use agent_build_core::slots::{self, Entry};
 use agent_build_core::{config, slot};
 use agent_build_sys::cache;
@@ -11,6 +14,9 @@ use std::time::SystemTime;
 use std::{env, fs, io};
 
 pub fn run(args: &[String]) -> ExitCode {
+    if args.first().is_some_and(|a| a == "for") {
+        return name_for(&args[1..]);
+    }
     let Some(dirs) = config::dirs(|k| env::var(k).ok()) else {
         eprintln!("agb: HOME is not set");
         return ExitCode::from(64);
@@ -29,6 +35,25 @@ pub fn run(args: &[String]) -> ExitCode {
         Some((cmd, names)) if cmd == "remove" && !names.is_empty() => remove(&slots_dir, &dirs.state, names),
         _ => {
             eprintln!("agb: {USAGE}");
+            ExitCode::from(64)
+        }
+    }
+}
+
+/// Prints the name of the slot this command would build in here, or nothing when it runs without one.
+/// Builds nothing and takes no lock, so it answers while a build runs.
+fn name_for(command: &[String]) -> ExitCode {
+    let name = route::request(command).and_then(|request| match request {
+        Request::AsIs(..) => Ok(None),
+        Request::Slot(build) => {
+            let cwd = env::current_dir().map_err(|e| format!("cannot read the current directory: {e}"))?;
+            app::place(&cwd, build.tool()).map(|(_, name)| Some(name))
+        }
+    });
+    match name {
+        Ok(name) => print(&Vec::from_iter(name)),
+        Err(message) => {
+            eprintln!("agb: {message}");
             ExitCode::from(64)
         }
     }
