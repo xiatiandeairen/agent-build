@@ -107,6 +107,7 @@ Or from a checkout: `just install` builds and installs `~/.local/bin/agb`. `agb 
 [`skill/SKILL.md`](skill/SKILL.md) tells an agent when to use `agb xcodebuild` and `agb cargo` and how to read their output (written in Chinese). For Claude Code, link it into your skills:
 
 ```bash
+mkdir -p ~/.claude/skills
 ln -sfn "$PWD/skill" ~/.claude/skills/agent-build    # from the checkout
 ```
 
