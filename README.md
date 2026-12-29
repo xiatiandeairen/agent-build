@@ -25,7 +25,7 @@ English · [简体中文](README.zh-CN.md)
 
 ![agb builds the sample app cold in one worktree, then a new worktree of it in under 2 seconds, timer bars side by side](assets/demo.gif)
 
-<sub>Real `xcodebuild` runs on `tests/fixtures/SampleApp`; idle waits are cut. Recorded with [demo-reel](https://github.com/xiatiandeairen/demo-reel) (`examples/agent-build`).</sub>
+<sub>Real `xcodebuild` runs on `tests/fixtures/SampleApp`; idle waits are cut.</sub>
 
 <sub>With narration (sound on):</sub>
 
