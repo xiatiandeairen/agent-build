@@ -4,10 +4,10 @@
 
 # agent-build
 
-**Fast command-line Xcode and Cargo builds for many agents in many worktrees, and for CI.**
+**Share one Xcode or Cargo build across git worktrees, so a new worktree does not start from a cold build.**
 
-Every worktree of a project builds in one warm slot at a fixed path,<br>
-so a new worktree's first build is incremental instead of cold.
+Put `agb` in front of `xcodebuild` or `cargo`. Every worktree of a project builds in one warm slot<br>
+at a fixed path, not in a DerivedData of its own. Made for many coding agents on one machine, and for CI.
 
 [![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue)](#license)
 [![Platform](https://img.shields.io/badge/platform-macOS-lightgrey?logo=apple)](#requirements)
@@ -61,6 +61,8 @@ When agents work in many worktrees, every new worktree gets its own DerivedData,
 | Nobody can tell why a build is slow | Reports time per phase, cache hits and misses, the targets with the most misses, and what to change when a [precondition](#preconditions) is not met |
 
 On the sample app in this repository (Xcode 27.2, Apple Silicon, measured 2026-11-23), a new worktree's first build takes 4.8 s with plain `xcodebuild` and 1.3 s with `agb`, which also prints 5 lines instead of 646. On a 2,400-file app, an earlier prototype of the same design took a new worktree's first build from 178 s to 45 s; this version has not been measured there yet.
+
+Building in several worktrees at the same moment is another matter: builds of one project queue up. [Do parallel agents make xcodebuild faster?](docs/parallel-builds.md) has the numbers, including the runs agb lost.
 
 agb only changes where and how a build runs. It does not decide how many builds the machine runs at once; pair it with a queue such as [agent-quay](https://github.com/xiatiandeairen/agent-quay) for that.
 
