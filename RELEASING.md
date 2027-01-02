@@ -30,6 +30,8 @@ The first release is `0.1.0`, the version Cargo.toml has carried so far.
 2. `just release [minor] --local`: runs `just check`, bumps the version, commits and tags, without pushing. Optional. Afterwards undo it before `--yes`: `git tag -d v<version> && git reset --hard HEAD~1`.
 3. `just release [minor] --yes`: all of the above, then pushes main and the tag, creates the GitHub release and closes the milestone. Run it directly, not through `aq run`.
 
+4. `cargo publish --workspace --locked` from the release commit puts the same version on [crates.io](https://crates.io/crates/agent-build). It is not part of `--yes`: a version there can be yanked but never removed or replaced.
+
 Giving a version (`just release 1.0.0`) is for crossing a major; a version on a new line must end in `.0`. If `--yes` stops partway, nothing is rolled back: finish by hand from the step it names (push main and the tag, `gh release create`, close the milestone).
 
 A release is a git tag; install it with `cargo install --git https://github.com/xiatiandeairen/agent-build --tag v<version> --locked agent-build` and link `skill/` of the same tag (the release notes carry the command). The version rules are tested by `scripts/release-test.sh` through `tests/release.rs` (case A38).

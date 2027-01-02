@@ -80,7 +80,7 @@ agb only changes where and how a build runs. It does not decide how many builds 
 
 ```bash
 # 1. Install agb (needs Rust 1.85+)
-cargo install --git https://github.com/xiatiandeairen/agent-build --locked agent-build
+cargo install --locked agent-build
 
 # 2. In any worktree of your project, put agb in front of xcodebuild
 agb xcodebuild build -workspace App.xcworkspace -scheme App -destination 'generic/platform=iOS Simulator'
@@ -96,10 +96,10 @@ The first build of a project is cold; from then on, every worktree of that proje
 - The project in git, with its submodules available locally
 - Rust 1.85 or later to build agb
 
-### From source
+### With Cargo
 
 ```bash
-cargo install --git https://github.com/xiatiandeairen/agent-build --locked agent-build
+cargo install --locked agent-build
 ```
 
 Or from a checkout: `just install` builds and installs `~/.local/bin/agb`. `agb --version` prints the commit it was built from.

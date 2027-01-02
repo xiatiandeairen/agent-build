@@ -80,7 +80,7 @@ agb 只管编译在哪里跑、怎么跑，不管整台机器同时跑几个编�
 
 ```bash
 # 1. 安装 agb（需要 Rust 1.85+）
-cargo install --git https://github.com/xiatiandeairen/agent-build --locked agent-build
+cargo install --locked agent-build
 
 # 2. 在项目的任意一个 worktree 里，把 agb 加在 xcodebuild 前面
 agb xcodebuild build -workspace App.xcworkspace -scheme App -destination 'generic/platform=iOS Simulator'
@@ -96,10 +96,10 @@ agb xcodebuild build -workspace App.xcworkspace -scheme App -destination 'generi
 - 项目在 git 里，子模块在本机拿得到
 - 编译 agb 需要 Rust 1.85 或更高
 
-### 从源码安装
+### 用 Cargo 安装
 
 ```bash
-cargo install --git https://github.com/xiatiandeairen/agent-build --locked agent-build
+cargo install --locked agent-build
 ```
 
 也可以在检出目录里运行 `just install`，编好后装到 `~/.local/bin/agb`。`agb --version` 打出它是从哪个提交编的。

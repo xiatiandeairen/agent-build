@@ -4,6 +4,8 @@ edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Internal part of agent-build (the agb command). Its API can change in any release."
 
 [lints]
 workspace = true

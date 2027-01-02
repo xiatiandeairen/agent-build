@@ -7,6 +7,7 @@ edition = "2024"
 rust-version = "1.85"
 version = "0.2.0"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/xiatiandeairen/agent-build"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -23,7 +24,16 @@ edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Run xcodebuild from any worktree in a fixed per-project build slot so incremental builds and the compilation cache carry over"
+repository.workspace = true
+homepage = "https://xiatiandeairen.github.io/en/products/agent-build/"
+description = "Share one Xcode or Cargo build across git worktrees, so a new worktree does not start from a cold build"
+keywords = ["xcode", "xcodebuild", "worktree", "build-cache", "cargo"]
+categories = ["development-tools::build-utils", "command-line-utilities"]
+# What crates.io gets. The README's pictures load from the repository.
+include = ["/src", "/build.rs", "/README.md", "/LICENSE-*"]
+
+[package.metadata.docs.rs]
+targets = ["aarch64-apple-darwin"]
 
 [lints]
 workspace = true
@@ -33,5 +43,5 @@ name = "agb"
 path = "src/main.rs"
 
 [dependencies]
-agent-build-core = { path = "crates/agent-build-core" }
-agent-build-sys = { path = "crates/agent-build-sys" }
+agent-build-core = { path = "crates/agent-build-core", version = "0.2.0" }
+agent-build-sys = { path = "crates/agent-build-sys", version = "0.2.0" }

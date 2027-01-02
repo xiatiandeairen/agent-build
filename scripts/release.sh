@@ -147,9 +147,11 @@ echo "--yes:   all of the above, then push main and v${next}, create the GitHub 
 just check
 if [ -z "${first}" ]; then
   sed -i '' -e "/^\[workspace.package\]/,/^\[/s/^version = \"${cur}\"$/version = \"${next}\"/" Cargo.toml
+  # The same version, where one crate of the workspace names another: crates.io needs it there
+  sed -i '' -e "/path = /s/version = \"${cur}\"/version = \"${next}\"/" Cargo.toml crates/*/Cargo.toml
   cargo update --workspace --offline -q
   [ "$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)" = "${next}" ] || die "workspace version not bumped"
-  git add Cargo.toml Cargo.lock
+  git add Cargo.toml Cargo.lock crates/*/Cargo.toml
   git commit -q -m "chore: release ${next}"
 fi
 git tag -a "v${next}" -m "agb ${next}"
@@ -162,4 +164,5 @@ git push -q origin refs/heads/main:refs/heads/main "refs/tags/v${next}:refs/tags
 gh_ release create "v${next}" --repo "${repo}" --title "agb ${next}" --notes-file "${notes}"
 [ -z "${ms_num}" ] || gh_ api -X PATCH "repos/${repo}/milestones/${ms_num}" -f state=closed >/dev/null
 echo "released agb ${next}: https://github.com/${repo}/releases/tag/v${next}"
+echo "crates.io is a separate step, and a version there cannot be taken back: cargo publish --workspace --locked"
 [ -z "${ms_num}" ] || echo "milestone ${next} closed; set the next goal: gh api repos/${repo}/milestones -f title=${nmajor}.$((nminor + 1)).0 -f description='<goal>'"
